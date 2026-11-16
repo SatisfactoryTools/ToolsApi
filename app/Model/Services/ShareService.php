@@ -82,10 +82,26 @@ class ShareService
 			'type' => $share->type,
 			'sharedAt' => $share->createdAt->format('c'),
 			'version' => $snapshot['version'] ?? null,
-			'root' => $snapshot['root'] ?? null,
+			'root' => $this->withoutDescriptions($snapshot['root'] ?? null),
 			// Read live, so turning the badge off also takes it off shares made earlier.
 			'sharedBySupporter' => $this->supporterRepository->showsShareBadge($share->user),
 		];
+	}
+
+	/** Shares made before plan descriptions were removed still carry them in the stored snapshot. */
+	private function withoutDescriptions(mixed $node): mixed
+	{
+		if (!is_array($node)) {
+			return $node;
+		}
+		unset($node['description']);
+		foreach (['subplans', 'plans', 'children'] as $key) {
+			if (is_array($node[$key] ?? null)) {
+				$node[$key] = array_map($this->withoutDescriptions(...), $node[$key]);
+			}
+		}
+
+		return $node;
 	}
 
 	/** @return array{shares: array<int, array<string, mixed>>} */
@@ -243,11 +259,6 @@ class ShareService
 		$node = $this->readNode($input, $path, $depth);
 		$this->countNode($nodes);
 
-		$description = $node['input']['description'] ?? null;
-		if ($description !== null && !is_string($description)) {
-			throw new ShareInputException(sprintf('Field %s.description must be a string or null', $path));
-		}
-
 		$subplans = [];
 		foreach ($this->readChildList($node['input'], 'subplans', $path) as $i => $subplan) {
 			$subplans[] = $this->readPlanNode($subplan, sprintf('%s.subplans[%d]', $path, $i), $depth + 1, $nodes, $createdAt);
@@ -256,7 +267,6 @@ class ShareService
 		return [
 			'id' => $node['id'],
 			'name' => $node['name'],
-			'description' => $description,
 			'data' => $node['data'],
 			'createdAt' => $createdAt->format('c'),
 			'subplans' => $subplans,

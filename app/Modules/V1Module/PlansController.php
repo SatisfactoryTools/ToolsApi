@@ -88,7 +88,6 @@ class PlansController extends BaseV1Controller
 		$id = trim((string) ($body['id'] ?? ''));
 		$name = trim((string) ($body['name'] ?? ''));
 		$data = (string) ($body['data'] ?? '{}');
-		$description = isset($body['description']) ? (string) $body['description'] : null;
 
 		if ($id === '') {
 			return $response->withStatus(IResponse::S400_BadRequest)
@@ -136,7 +135,6 @@ class PlansController extends BaseV1Controller
 		$plan->uuid = $uuid;
 		$plan->name = $name;
 		$plan->user = $user;
-		$plan->description = $description;
 		$plan->version = $version;
 		$plan->folder = $folder;
 		$plan->parent = $parent;
@@ -241,10 +239,6 @@ class PlansController extends BaseV1Controller
 					->writeJsonBody(['error' => $nameError]);
 			}
 			$plan->name = trim($body['name']);
-		}
-
-		if (array_key_exists('description', $body)) {
-			$plan->description = $body['description'] !== null ? (string) $body['description'] : null;
 		}
 
 		if (isset($body['data'])) {

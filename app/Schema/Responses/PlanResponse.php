@@ -11,7 +11,6 @@ class PlanResponse extends ArrayableResponse
 	public function __construct(
 		public readonly string $id,
 		public readonly string $name,
-		public readonly ?string $description,
 		public readonly string $version,
 		public readonly ?string $folder,
 		public readonly ?string $parent,
@@ -29,7 +28,6 @@ class PlanResponse extends ArrayableResponse
 		return new static(
 			id: $entity->uuid->toString(),
 			name: $entity->name,
-			description: $entity->description,
 			version: $entity->version->uuid->toString(),
 			folder: $entity->folder?->uuid->toString(),
 			parent: $entity->parent?->uuid->toString(),

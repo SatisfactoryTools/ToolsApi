@@ -82,7 +82,6 @@ class PlanTreeBuilder
 		return [
 			'id' => $plan->uuid->toString(),
 			'name' => $plan->name,
-			'description' => $plan->description,
 			'data' => $plan->data,
 			'createdAt' => $plan->createdAt->format('c'),
 			'subplans' => $subplans,

@@ -463,12 +463,10 @@ class MetaResolver
 			);
 		}
 
-		$description = is_string($root['description'] ?? null) ? MetaText::description($root['description']) : '';
-
 		return new PageMeta(
 			MetaText::title($name),
 			$this->withSupporterNote(
-				$description !== '' ? $description : sprintf('Shared production plan for Satisfactory (%s).', $versionName),
+				sprintf('Shared production plan for Satisfactory (%s).', $versionName),
 				$share['sharedBySupporter'] ?? false,
 			),
 			$version !== null ? $this->planImage($version, $root['data'] ?? null) : null,
@@ -489,12 +487,10 @@ class MetaResolver
 		$root = $payload['root'];
 		$version = is_string($payload['version']['id'] ?? null) ? $this->versionRepository->getByUuid($payload['version']['id']) : null;
 		$versionName = $version?->name ?? (is_string($payload['version']['name'] ?? null) ? $payload['version']['name'] : '');
-		$description = is_string($root['description'] ?? null) ? MetaText::description($root['description']) : '';
-
 		return new PageMeta(
 			MetaText::title(is_string($root['name'] ?? null) ? $root['name'] : ''),
 			$this->withSupporterNote(
-				$description !== '' ? $description : sprintf('Production plan for Satisfactory (%s).', $versionName),
+				sprintf('Production plan for Satisfactory (%s).', $versionName),
 				$payload['sharedBySupporter'] ?? false,
 			),
 			$version !== null ? $this->planImage($version, $root['data'] ?? null) : null,
@@ -507,18 +503,9 @@ class MetaResolver
 		return $sharedBySupporter === true ? ' ' . MetaText::SUPPORTER_NOTE : '';
 	}
 
-	/** The note goes first when the text is long, so the length cap cuts the description and never the note. */
 	private function withSupporterNote(string $description, mixed $sharedBySupporter): string
 	{
-		if ($sharedBySupporter !== true) {
-			return $description;
-		}
-		$suffixed = $description . ' ' . MetaText::SUPPORTER_NOTE;
-		if (mb_strlen($suffixed) <= MetaText::DESCRIPTION_MAX_LENGTH) {
-			return $suffixed;
-		}
-
-		return MetaText::description(MetaText::SUPPORTER_NOTE . ' ' . $description);
+		return $sharedBySupporter === true ? MetaText::description($description . ' ' . MetaText::SUPPORTER_NOTE) : $description;
 	}
 
 	/** @param array<string, mixed> $folder */

@@ -22,9 +22,6 @@ class Plan
 	#[ORM\JoinColumn(nullable: false)]
 	public User $user;
 
-	#[ORM\Column(type: 'text', nullable: true)]
-	public ?string $description = null;
-
 	#[ORM\ManyToOne(targetEntity: Version::class)]
 	#[ORM\JoinColumn(nullable: false)]
 	public Version $version;
