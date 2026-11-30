@@ -90,6 +90,12 @@ services:
 
 	- greeny\SatisfactoryTools\Api\Console\AttachWorldCommand
 
+	- greeny\SatisfactoryTools\Api\Console\MapPhotoCommand
+
+	- greeny\SatisfactoryTools\Api\Console\AttachMapPhotoCommand
+
+	- greeny\SatisfactoryTools\Api\Model\Services\MapPhoto\MapPhotoBuilder(%appDir%/../www)
+
 	- greeny\SatisfactoryTools\Api\Console\PruneVersionFilesCommand(wwwDir: %appDir%/../www)
 
 	- greeny\SatisfactoryTools\Api\Console\ImportLegacySharesCommand

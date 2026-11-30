@@ -440,6 +440,26 @@ Overriding the decision (re-running for the same build is safe):
 `--summary-file` writes the per-variant decision as JSON; the extractor uses it for its
 notifications.
 
+Photo map
+---------
+
+The map's "Photo" background is the FICSIT Atlas render
+(<https://ficsit-atlas.com/downloads/high-resolution/v1.0/>, credit "FICSIT Atlas" with a link).
+Its downloads are `.pmtiles` archives with one zoom level each; build a tile set from them
+(files or URLs - URLs are read in one pass, nothing is stored but the tiles) and point the
+versions at it:
+
+```sh
+php bin/console map:photo <16cm.pmtiles> <8cm.pmtiles>
+php bin/console map:photo:attach <id> --all    # or: <slug>...
+```
+
+This needs PHP's GD with AVIF support (for the zoomed-out levels it builds from the shallowest
+archive). The result is `www/data/maps/<id>/` (`photo.json` + `tiles/{z}/{x}/{y}.avif`, about
+1.8 GB and 49,000 files; the 4 cm level would add another 5 GB, so it is left out on purpose);
+the version data files get `metadata.mapPhoto`,
+which `publish` carries over to later builds.
+
 Importing mods
 --------------
 

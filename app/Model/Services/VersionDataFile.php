@@ -9,8 +9,8 @@ use RuntimeException;
 class VersionDataFile
 {
 
-	/** Data-file metadata keys that point at the version's world: map tiles, extracted world + collectibles, positioned nodes. */
-	public const array WORLD_REFERENCE_KEYS = ['map', 'worldSource', 'collectibles', 'worldNodes'];
+	/** Data-file metadata keys that point at the version's world: map tiles, photo map tiles, extracted world + collectibles, positioned nodes. */
+	public const array WORLD_REFERENCE_KEYS = ['map', 'mapPhoto', 'worldSource', 'collectibles', 'worldNodes'];
 
 	/** Matches the extractor's formatting. */
 	private const int JSON_FLAGS = JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
