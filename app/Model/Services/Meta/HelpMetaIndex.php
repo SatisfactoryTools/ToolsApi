@@ -3,7 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Model\Services\Meta;
 
 use greeny\SatisfactoryTools\Api\Model\Repositories\HelpArticleRepository;
-use JsonException;
+use greeny\SatisfactoryTools\Api\Model\Services\WwwFiles;
 
 /** Published help articles, from the static snapshot when it exists, else from the database. */
 class HelpMetaIndex
@@ -16,7 +16,7 @@ class HelpMetaIndex
 
 	public function __construct(
 		private readonly HelpArticleRepository $helpArticleRepository,
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
@@ -36,16 +36,11 @@ class HelpMetaIndex
 	/** @return array<string, array{title: string, summary: string}>|null */
 	private function fromSnapshot(): ?array
 	{
-		$file = rtrim($this->wwwDir, '/') . '/' . self::SNAPSHOT_INDEX;
-		$contents = is_file($file) ? @file_get_contents($file) : false; // @ intentional
-		if ($contents === false) {
+		if (!is_file($this->files->path(self::SNAPSHOT_INDEX))) {
 			return null;
 		}
-		try {
-			$manifest = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException) {
-			return [];
-		}
+		// Only a missing snapshot falls back to the database.
+		$manifest = $this->files->tryReadJson(self::SNAPSHOT_INDEX) ?? [];
 
 		$articles = [];
 		foreach (is_array($manifest['articles'] ?? null) ? $manifest['articles'] : [] as $slug => $entry) {

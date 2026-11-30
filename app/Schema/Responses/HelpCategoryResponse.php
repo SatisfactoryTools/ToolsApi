@@ -4,7 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Schema\Responses;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\HelpCategory;
 
-class HelpCategoryResponse
+class HelpCategoryResponse extends JsonResponseBody
 {
 
 	public function __construct(
@@ -26,12 +26,6 @@ class HelpCategoryResponse
 			position: $category->position,
 			articleCount: $category->articles->count(),
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 }

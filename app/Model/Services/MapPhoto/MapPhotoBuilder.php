@@ -3,6 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Model\Services\MapPhoto;
 
 use GdImage;
+use greeny\SatisfactoryTools\Api\Model\Services\WwwFiles;
 use RuntimeException;
 
 /**
@@ -20,7 +21,7 @@ class MapPhotoBuilder
 	private const int OVERVIEW_SPEED = 8;
 
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
@@ -33,9 +34,7 @@ class MapPhotoBuilder
 	public function build(array $sources, callable $log): string
 	{
 		$work = $this->mapsDir() . '/.photo-' . bin2hex(random_bytes(6));
-		if (!@mkdir($work . '/tiles', 0o775, true)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create %s.', $work));
-		}
+		$this->files->ensureDir($work . '/tiles');
 
 		try {
 			$grid = null;
@@ -159,7 +158,7 @@ class MapPhotoBuilder
 			imagecopyresampled($tile, $canvas, 0, 0, 0, 0, $tileSize, $tileSize, $tileSize * 2, $tileSize * 2);
 
 			$path = $this->tilePath($work, $z, $x, $y);
-			$this->ensureDir(dirname($path));
+			$this->files->ensureDir(dirname($path));
 			if (!imageavif($tile, $path, self::OVERVIEW_QUALITY, self::OVERVIEW_SPEED)) {
 				throw new RuntimeException(sprintf('Could not encode %s.', $path));
 			}
@@ -179,16 +178,9 @@ class MapPhotoBuilder
 
 	private function writeFile(string $path, string $data): void
 	{
-		$this->ensureDir(dirname($path));
+		$this->files->ensureDir(dirname($path));
 		if (@file_put_contents($path, $data) === false) { // @ intentional
 			throw new RuntimeException(sprintf('Could not write %s.', $path));
-		}
-	}
-
-	private function ensureDir(string $dir): void
-	{
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create %s.', $dir));
 		}
 	}
 
@@ -199,7 +191,7 @@ class MapPhotoBuilder
 
 	private function mapsDir(): string
 	{
-		return rtrim($this->wwwDir, '/') . '/data/maps';
+		return $this->files->path('data/maps');
 	}
 
 }

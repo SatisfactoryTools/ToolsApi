@@ -4,6 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Model\Repositories;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\Mod;
 use greeny\SatisfactoryTools\Api\Model\Entities\User;
+use Ramsey\Uuid\UuidInterface;
 
 /** @extends BaseRepository<Mod> */
 class ModRepository extends BaseRepository
@@ -26,7 +27,7 @@ class ModRepository extends BaseRepository
 			->getResult();
 	}
 
-	public function getByUuidVisibleToUser(string $uuid, User $user): ?Mod
+	public function getByUuidVisibleToUser(UuidInterface $uuid, User $user): ?Mod
 	{
 		return $this->getRepository()->createQueryBuilder('m')
 			->where('m.uuid = :uuid')
@@ -37,12 +38,12 @@ class ModRepository extends BaseRepository
 			->getOneOrNullResult();
 	}
 
-	public function getByUuidAndOwner(string $uuid, User $user): ?Mod
+	public function getByUuidAndOwner(UuidInterface $uuid, User $user): ?Mod
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid, 'user' => $user]);
 	}
 
-	public function getByUuid(string $uuid): ?Mod
+	public function getByUuid(UuidInterface $uuid): ?Mod
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid]);
 	}

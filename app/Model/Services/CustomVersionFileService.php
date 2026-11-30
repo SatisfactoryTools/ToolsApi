@@ -16,8 +16,8 @@ class CustomVersionFileService
 
 	public function __construct(
 		private readonly CustomVersionDataGenerator $dataGenerator,
-		private readonly string $wwwDir,
-		private readonly string $lockDir,
+		private readonly WwwFiles $files,
+		private readonly FileLock $lock,
 	)
 	{
 	}
@@ -67,10 +67,10 @@ class CustomVersionFileService
 
 		$target = $this->targetPath($version, $base, $modDataPaths);
 
-		if (!is_file($this->absolutePath($target))) {
-			$this->withLock('version-' . $version->uuid->toString(), function () use ($version, $base, $modVersions, $target): void {
+		if (!is_file($this->files->path($target))) {
+			$this->lock->synchronized('version-' . $version->uuid->toString(), function () use ($version, $base, $modVersions, $target): void {
 				// Another request may have generated the file while we waited for the lock.
-				if (is_file($this->absolutePath($target))) {
+				if (is_file($this->files->path($target))) {
 					return;
 				}
 
@@ -91,31 +91,6 @@ class CustomVersionFileService
 		$version->dataPath = $target;
 
 		return $changed;
-	}
-
-	/**
-	 * @template T
-	 * @param callable(): T $callback
-	 * @return T
-	 */
-	public function withLock(string $name, callable $callback): mixed
-	{
-		if (!is_dir($this->lockDir) && !@mkdir($this->lockDir, 0o775, true) && !is_dir($this->lockDir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create lock directory: %s', $this->lockDir));
-		}
-
-		// Lock files are never unlinked; removing one while another process holds or waits on it reintroduces the race.
-		$handle = @fopen($this->lockDir . '/' . $name . '.lock', 'c'); // @ intentional
-		if ($handle === false || !flock($handle, LOCK_EX)) {
-			throw new RuntimeException(sprintf('Could not acquire lock: %s', $name));
-		}
-
-		try {
-			return $callback();
-		} finally {
-			flock($handle, LOCK_UN);
-			fclose($handle);
-		}
 	}
 
 	/**
@@ -140,9 +115,9 @@ class CustomVersionFileService
 
 	private function removeStaleFiles(Version $version, string $currentTarget): void
 	{
-		$pattern = $this->absolutePath(self::CUSTOM_DIR . '/' . $version->uuid->toString() . '-*.json');
+		$pattern = $this->files->path(self::CUSTOM_DIR . '/' . $version->uuid->toString() . '-*.json');
 		foreach (glob($pattern) ?: [] as $file) {
-			if ($file !== $this->absolutePath($currentTarget)) {
+			if ($file !== $this->files->path($currentTarget)) {
 				@unlink($file); // @ intentional
 			}
 		}
@@ -150,7 +125,7 @@ class CustomVersionFileService
 
 	private function fileHash(string $relativePath): string
 	{
-		$hash = @hash_file('sha256', $this->absolutePath($relativePath)); // @ intentional
+		$hash = @hash_file('sha256', $this->files->path($relativePath)); // @ intentional
 		if ($hash === false) {
 			throw new RuntimeException(sprintf('Data file not found: %s', $relativePath));
 		}
@@ -172,11 +147,6 @@ class CustomVersionFileService
 			}
 		}
 		return $data;
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
 	}
 
 }

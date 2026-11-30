@@ -2,6 +2,8 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services\OAuth;
 
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpClient;
+
 /** OpenID 2.0 has no `state`, so our CSRF state rides inside the signed `return_to` URL. */
 class SteamProvider extends AbstractOAuthProvider
 {
@@ -11,9 +13,11 @@ class SteamProvider extends AbstractOAuthProvider
 	private const PlayerSummariesUrl = 'https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/';
 
 	public function __construct(
+		HttpClient $http,
 		private readonly string $apiKey = '',
 	)
 	{
+		parent::__construct($http);
 	}
 
 	public function getKey(): string
@@ -56,7 +60,7 @@ class SteamProvider extends AbstractOAuthProvider
 		}
 
 		// The state travels outside the signature, so only an assertion Steam signed for this very callback and state counts.
-		if (!$this->returnsTo($openId['openid.return_to'] ?? '', $redirectUri, (string) ($params['state'] ?? ''))) {
+		if (!$this->returnsTo($openId['openid.return_to'] ?? '', $redirectUri, is_scalar($params['state'] ?? null) ? (string) $params['state'] : '')) {
 			throw new OAuthException('Steam authentication could not be verified');
 		}
 

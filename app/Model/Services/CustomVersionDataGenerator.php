@@ -3,8 +3,6 @@
 namespace greeny\SatisfactoryTools\Api\Model\Services;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\ModVersion;
-use JsonException;
-use RuntimeException;
 
 class CustomVersionDataGenerator
 {
@@ -17,7 +15,7 @@ class CustomVersionDataGenerator
 	private const array RECIPE_COST_EXEMPT_RECIPES = ['Recipe_Alternate_DilutedPackagedFuel_C'];
 
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 		private readonly WorldDataService $worldDataService,
 		private readonly WorldFileStorage $worldFiles,
 	)
@@ -37,14 +35,14 @@ class CustomVersionDataGenerator
 		?array $worldData = null,
 	): void
 	{
-		$data = $this->readJson($baseRelativePath);
+		$data = $this->files->readJson($baseRelativePath);
 
 		$mods = [];
 		foreach ($modVersions as $modVersion) {
 			if ($modVersion->dataPath === null) {
 				continue;
 			}
-			$this->mergeMod($data, $this->readJson($modVersion->dataPath), $modVersion->mod->uuid->toString());
+			$this->mergeMod($data, $this->files->readJson($modVersion->dataPath), $modVersion->mod->uuid->toString());
 			$mods[] = [
 				'id' => $modVersion->mod->uuid->toString(),
 				'name' => $modVersion->mod->name,
@@ -78,7 +76,7 @@ class CustomVersionDataGenerator
 			}
 		}
 
-		$this->writeJson($targetRelativePath, $data);
+		$this->files->writeJsonAtomic($targetRelativePath, $data, 0);
 	}
 
 	/**
@@ -250,50 +248,6 @@ class CustomVersionDataGenerator
 			}
 		}
 		return $fluids;
-	}
-
-	/** @return array<string, mixed> */
-	private function readJson(string $relativePath): array
-	{
-		$absolute = $this->absolutePath($relativePath);
-		$contents = @file_get_contents($absolute); // @ intentional
-		if ($contents === false) {
-			throw new RuntimeException(sprintf('Base version data file not found: %s', $relativePath));
-		}
-
-		try {
-			return json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException $e) {
-			throw new RuntimeException(sprintf('Base version data file is not valid JSON: %s', $relativePath), 0, $e);
-		}
-	}
-
-	/** @param array<string, mixed> $data */
-	private function writeJson(string $relativePath, array $data): void
-	{
-		$absolute = $this->absolutePath($relativePath);
-		$dir = dirname($absolute);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create directory: %s', $dir));
-		}
-
-		try {
-			$json = json_encode($data, JSON_THROW_ON_ERROR);
-		} catch (JsonException $e) {
-			throw new RuntimeException('Could not encode generated version data', 0, $e);
-		}
-
-		// Write-then-rename so readers (Apache serves these statically) never see a truncated file.
-		$tmp = $absolute . '.tmp';
-		if (@file_put_contents($tmp, $json) === false || !@rename($tmp, $absolute)) { // @ intentional
-			@unlink($tmp); // @ intentional
-			throw new RuntimeException(sprintf('Could not write version data file: %s', $relativePath));
-		}
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
 	}
 
 }

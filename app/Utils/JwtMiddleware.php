@@ -41,13 +41,7 @@ class JwtMiddleware implements IMiddleware
 
 	private function unauthorized(ResponseInterface $response): ResponseInterface
 	{
-		$body = $response->getBody();
-		$body->write(json_encode(['error' => 'Unauthorized', 'code' => IResponse::S401_Unauthorized]));
-
-		return $response
-			->withStatus(IResponse::S401_Unauthorized)
-			->withHeader('Content-Type', 'application/json')
-			->withBody($body);
+		return JsonResponses::error($response, IResponse::S401_Unauthorized, 'Unauthorized');
 	}
 
 }

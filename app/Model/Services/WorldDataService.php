@@ -2,7 +2,14 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services;
 
+use greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessException;
+use greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessRunner;
+use greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessTimeoutException;
 use JsonException;
+use Nette\Caching\Cache;
+use Nette\Caching\Storage;
+use RuntimeException;
+use Throwable;
 
 class WorldDataService
 {
@@ -17,15 +24,20 @@ class WorldDataService
 
 	private const array PURITIES = ['impure', 'normal', 'pure'];
 
-	private const int CACHE_LIFETIME = 7 * 86400;
+	private const string CACHE_LIFETIME = '7 days';
+
+	private readonly Cache $cache;
 
 	public function __construct(
+		private readonly ProcessRunner $processRunner,
 		private readonly string $generatorBin,
 		private readonly string $worldFile,
+		Storage $storage,
+		private readonly FileLock $lock,
 		private readonly int $timeout = 60,
-		private readonly string $cacheDir = '',
 	)
 	{
+		$this->cache = new Cache($storage, 'world-data');
 	}
 
 	/**
@@ -64,18 +76,8 @@ class WorldDataService
 			throw new WorldDataException('World data file not found');
 		}
 
-		// The endpoint is anonymous, so the per-key lock keeps a thundering herd from running the expensive binary in parallel.
-		if ($this->cacheDir === '') {
-			if ($beforeRun !== null) {
-				$beforeRun();
-			}
-
-			return $this->generateUncached($seed, $mode, $purity, $worldFile);
-		}
-
-		$cacheFile = sprintf('%s/nodes_%s_%s_%d_%s.json', rtrim($this->cacheDir, '/'), $mode, $purity, $seed, substr($worldHash, 0, 12));
-
-		$cached = $this->readCache($cacheFile);
+		$key = [$mode, $purity, $seed, substr($worldHash, 0, 12)];
+		$cached = $this->readCache($key);
 		if ($cached !== null) {
 			return $cached;
 		}
@@ -84,34 +86,62 @@ class WorldDataService
 			$beforeRun();
 		}
 
-		$result = $this->withLock($cacheFile . '.lock', function () use ($seed, $mode, $purity, $worldFile, $cacheFile): array {
-			// Another request may have produced the result while we waited for the lock.
-			$cached = $this->readCache($cacheFile);
-			if ($cached !== null) {
-				return $cached;
+		$generate = fn (): array => $this->generateUncached($seed, $mode, $purity, $worldFile);
+
+		// The endpoint is anonymous, so the lock keeps a thundering herd from running the expensive binary in parallel.
+		// Keys share 256 lock files (two hex digits of their hash): lock files are never removed, so one per seed would pile up.
+		$started = false;
+		try {
+			return $this->lock->synchronized(
+				'world-data-' . substr(md5(serialize($key)), 0, 2),
+				function () use ($key, $generate, &$started): array {
+					$started = true;
+					// Another request may have produced the result while we waited for the lock.
+					$cached = $this->readCache($key);
+					if ($cached !== null) {
+						return $cached;
+					}
+
+					$result = $generate();
+					$this->writeCache($key, $result);
+
+					return $result;
+				},
+			);
+		} catch (RuntimeException $e) {
+			if ($started) {
+				throw $e;
 			}
 
-			$result = $this->generateUncached($seed, $mode, $purity, $worldFile);
-			$this->writeCache($cacheFile, $result);
-
-			return $result;
-		});
-
-		if (random_int(1, 50) === 1) {
-			$this->pruneCache();
+			return $generate(); // no lock - run unguarded rather than fail
 		}
-
-		return $result;
 	}
 
-	/** Every seed leaves a file behind, and the deploy only wipes temp/cache when it runs. */
-	private function pruneCache(): void
+	/**
+	 * @param list<int|string> $key
+	 * @return array<string, mixed>|null
+	 */
+	private function readCache(array $key): ?array
 	{
-		$cutoff = time() - self::CACHE_LIFETIME;
-		foreach (glob(rtrim($this->cacheDir, '/') . '/*') ?: [] as $file) {
-			if (is_file($file) && (int) @filemtime($file) < $cutoff) { // @ intentional
-				@unlink($file); // @ intentional
-			}
+		try {
+			$cached = @$this->cache->load($key); // @ intentional - a broken entry is a miss
+		} catch (Throwable) {
+			return null;
+		}
+
+		return is_array($cached) ? $cached : null;
+	}
+
+	/**
+	 * Caching is best-effort: a failure in temp/ must never fail the request, the result is still returned.
+	 * @param list<int|string> $key
+	 * @param array<string, mixed> $result
+	 */
+	private function writeCache(array $key, array $result): void
+	{
+		try {
+			@$this->cache->save($key, $result, [Cache::Expire => self::CACHE_LIFETIME]); // @ intentional
+		} catch (Throwable) {
 		}
 	}
 
@@ -127,138 +157,29 @@ class WorldDataService
 		]);
 	}
 
-	/** @return array<string, mixed>|null */
-	private function readCache(string $cacheFile): ?array
-	{
-		$contents = @file_get_contents($cacheFile); // @ intentional
-		if ($contents === false) {
-			return null;
-		}
-
-		try {
-			$decoded = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException) {
-			return null;
-		}
-
-		return is_array($decoded) ? $decoded : null;
-	}
-
-	/** @param array<string, mixed> $result */
-	private function writeCache(string $cacheFile, array $result): void
-	{
-		$dir = dirname($cacheFile);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			return; // caching is best-effort - the result is still returned
-		}
-
-		$tmp = $cacheFile . '.tmp';
-		if (@file_put_contents($tmp, json_encode($result)) === false || !@rename($tmp, $cacheFile)) { // @ intentional
-			@unlink($tmp); // @ intentional
-		}
-	}
-
 	/**
-	 * @template T
-	 * @param callable(): T $callback
-	 * @return T
-	 */
-	private function withLock(string $lockFile, callable $callback): mixed
-	{
-		$dir = dirname($lockFile);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			return $callback(); // no lock dir - run unguarded rather than fail
-		}
-
-		$handle = @fopen($lockFile, 'c'); // @ intentional
-		if ($handle === false || !flock($handle, LOCK_EX)) {
-			return $callback();
-		}
-
-		try {
-			return $callback();
-		} finally {
-			flock($handle, LOCK_UN);
-			fclose($handle);
-		}
-	}
-
-	/**
-	 * No shell, so arguments cannot be injected; both pipes are drained to avoid a full-buffer deadlock.
 	 * @param list<string> $command
 	 * @return array<string, mixed>
 	 */
 	private function run(array $command): array
 	{
-		$descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-		$process = @proc_open($command, $descriptors, $pipes); // @ intentional
-		if (!is_resource($process)) {
+		try {
+			$result = $this->processRunner->run($command, null, $this->timeout);
+		} catch (ProcessTimeoutException) {
+			throw new WorldDataException('World data generator timed out after ' . $this->timeout . 's');
+		} catch (ProcessException) {
 			throw new WorldDataException('Could not start the world data generator');
 		}
 
-		stream_set_blocking($pipes[1], false);
-		stream_set_blocking($pipes[2], false);
-
-		$stdout = '';
-		$stderr = '';
-		$exitCode = null;
-		$deadline = microtime(true) + $this->timeout;
-
-		while (true) {
-			$status = proc_get_status($process);
-
-			$read = [$pipes[1], $pipes[2]];
-			$write = null;
-			$except = null;
-			if (@stream_select($read, $write, $except, 0, 200_000) > 0) { // @ intentional
-				foreach ($read as $stream) {
-					$chunk = fread($stream, 8192);
-					if ($chunk === false || $chunk === '') {
-						continue;
-					}
-					if ($stream === $pipes[1]) {
-						$stdout .= $chunk;
-					} else {
-						$stderr .= $chunk;
-					}
-				}
-			}
-
-			if (!$status['running']) {
-				$exitCode = $status['exitcode'];
-				break;
-			}
-
-			if (microtime(true) >= $deadline) {
-				proc_terminate($process, 9);
-				fclose($pipes[1]);
-				fclose($pipes[2]);
-				proc_close($process);
-				throw new WorldDataException('World data generator timed out after ' . $this->timeout . 's');
-			}
-		}
-
-		foreach ([1, 2] as $i) {
-			while (($chunk = fread($pipes[$i], 8192)) !== false && $chunk !== '') {
-				if ($i === 1) {
-					$stdout .= $chunk;
-				} else {
-					$stderr .= $chunk;
-				}
-			}
-			fclose($pipes[$i]);
-		}
-		proc_close($process);
-
-		if ($exitCode !== 0) {
-			$detail = trim($stderr);
+		if ($result->exitCode !== 0) {
+			$detail = trim($result->stderr);
 			throw new WorldDataException(
-				'World data generator failed (exit ' . $exitCode . ')' . ($detail !== '' ? ': ' . $detail : ''),
+				'World data generator failed (exit ' . $result->exitCode . ')' . ($detail !== '' ? ': ' . $detail : ''),
 			);
 		}
 
 		try {
-			$decoded = json_decode($stdout, true, flags: JSON_THROW_ON_ERROR);
+			$decoded = json_decode($result->stdout, true, flags: JSON_THROW_ON_ERROR);
 		} catch (JsonException $e) {
 			throw new WorldDataException('World data generator returned invalid JSON', 0, $e);
 		}
@@ -275,7 +196,7 @@ class WorldDataService
 	 * @param array<string, mixed> $raw
 	 * @return array<string, mixed>
 	 */
-	private function aggregate(array $raw, int $seed, string $mode, string $purity): array
+	public function aggregate(array $raw, int $seed, string $mode, string $purity): array
 	{
 		$resourceNodes = [];
 		foreach ($this->list($raw, 'resourceNodes') as $node) {

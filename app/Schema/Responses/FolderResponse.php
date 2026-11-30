@@ -4,7 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Schema\Responses;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\Folder;
 
-class FolderResponse
+class FolderResponse extends JsonResponseBody
 {
 
 	public function __construct(
@@ -30,12 +30,6 @@ class FolderResponse
 			createdAt: $folder->createdAt->format('c'),
 			revision: $folder->revision,
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 }

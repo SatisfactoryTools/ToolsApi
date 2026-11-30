@@ -4,7 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Schema\Responses;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\HelpImage;
 
-class HelpImageResponse
+class HelpImageResponse extends JsonResponseBody
 {
 
 	public function __construct(
@@ -24,12 +24,6 @@ class HelpImageResponse
 			path: $image->path,
 			uploadedAt: $image->uploadedAt->format('c'),
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 }

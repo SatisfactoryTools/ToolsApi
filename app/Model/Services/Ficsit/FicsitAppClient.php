@@ -2,18 +2,24 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services\Ficsit;
 
-use JsonException;
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpClient;
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpTransportException;
 
 /** Anonymous GraphQL API of ficsit.app (Satisfactory Mod Repository). */
 class FicsitAppClient
 {
 
 	private const string API_URL = 'https://api.ficsit.app/v2/query';
-	private const string USER_AGENT = 'SatisfactoryTools-API';
 	private const string NOT_FOUND_MESSAGE = 'mod not found';
 
 	/** Matches a mod page link and captures its reference (or ficsit.app id), e.g. https://ficsit.app/mod/RocketFuelRebalancePatch. */
 	private const string LINK_PATTERN = '~^(?:https?://)?(?:www\.)?ficsit\.app/mod/([A-Za-z0-9_]{1,64})/?(?:[/?#].*)?$~Di';
+
+	public function __construct(
+		private readonly HttpClient $http,
+	)
+	{
+	}
 
 	public static function parseLink(string $link): ?string
 	{
@@ -52,31 +58,20 @@ class FicsitAppClient
 	 */
 	private function query(string $query, array $variables): array
 	{
-		$curl = curl_init(self::API_URL);
-		curl_setopt_array($curl, [
-			CURLOPT_POST => true,
-			CURLOPT_POSTFIELDS => json_encode(['query' => $query, 'variables' => $variables], JSON_THROW_ON_ERROR),
-			CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json'],
-			CURLOPT_RETURNTRANSFER => true,
-			CURLOPT_USERAGENT => self::USER_AGENT,
-			CURLOPT_CONNECTTIMEOUT => 5,
-			CURLOPT_TIMEOUT => 10,
-		]);
-		$body = curl_exec($curl);
-		if (!is_string($body)) {
-			throw new FicsitAppException('Could not reach ficsit.app: ' . curl_error($curl));
-		}
-
 		try {
-			$json = json_decode($body, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException) {
-			throw new FicsitAppException('ficsit.app returned invalid JSON.');
-		}
-		if (!is_array($json)) {
-			throw new FicsitAppException('ficsit.app returned invalid JSON.');
+			$response = $this->http->send(
+				'POST',
+				self::API_URL,
+				json_encode(['query' => $query, 'variables' => $variables], JSON_THROW_ON_ERROR),
+				['Content-Type' => 'application/json', 'Accept' => 'application/json'],
+				timeout: 10,
+				connectTimeout: 5,
+			);
+		} catch (HttpTransportException $e) {
+			throw new FicsitAppException('Could not reach ficsit.app: ' . $e->reason);
 		}
 
-		return $json;
+		return $response->json() ?? throw new FicsitAppException('ficsit.app returned invalid JSON.');
 	}
 
 }

@@ -21,11 +21,6 @@ class MetaResolver
 		'0.8', '1.0', '1.0-ficsmas', 'production', 'codex', 'import',
 	];
 
-	/** Old-site URL shapes, mirrored from RouteList.ts and LegacyUrlRedirectComponent. */
-	private const array LEGACY_VERSIONS = ['0.8', '1.0', '1.0-ficsmas'];
-	private const array LEGACY_FIRST_SEGMENTS = [...self::LEGACY_VERSIONS, 'production', 'codex', 'items'];
-	private const array LEGACY_CODEX_SECTIONS = ['items', 'buildings', 'schematics'];
-
 	/** Key => [title, description, indexable]. */
 	private const array FIXED_PAGES = [
 		'about' => ['About', 'Who makes Satisfactory Tools, what it can do, and where to report a bug or ask for a feature.', true],
@@ -59,6 +54,7 @@ class MetaResolver
 		private readonly HelpMetaIndex $helpMetaIndex,
 		private readonly VersionMetaIndex $versionMetaIndex,
 		private readonly CanonicalVersion $canonicalVersion,
+		private readonly LegacyUrlRedirect $legacyUrlRedirect,
 		private readonly LoggerInterface $logger,
 		private readonly string $publicApiUrl,
 	)
@@ -102,9 +98,9 @@ class MetaResolver
 			return $this->home();
 		}
 
-		if (in_array($segments[0], self::LEGACY_FIRST_SEGMENTS, true)) {
+		if ($this->legacyUrlRedirect->matches($segments)) {
 			// Old share links are imported by the app in the browser, so they keep the client-side redirect.
-			return isset($query['share']) ? $this->defaults()->notIndexed() : $this->legacyRedirect($segments);
+			return isset($query['share']) ? $this->defaults()->notIndexed() : PageMeta::redirect($this->legacyUrlRedirect->target($segments));
 		}
 
 		return match ($segments[0]) {
@@ -392,49 +388,6 @@ class MetaResolver
 		);
 	}
 
-	/**
-	 * Server-side twin of the app's LegacyUrlRedirectComponent, so search engines see a permanent redirect.
-	 * @param string[] $segments
-	 */
-	private function legacyRedirect(array $segments): PageMeta
-	{
-		$oldVersion = in_array($segments[0], self::LEGACY_VERSIONS, true) ? $segments[0] : null;
-		$path = $oldVersion === null ? $segments : array_slice($segments, 1);
-		$version = $this->versionRepository->getLatestOfficial(false, $oldVersion === '1.0-ficsmas') ?? $this->canonicalVersion->get();
-		if ($version === null) {
-			return PageMeta::redirect('/');
-		}
-
-		return PageMeta::redirect(match ($path[0] ?? null) {
-			null => '/',
-			'codex' => $this->legacyCodexTarget($version, $path[1] ?? null, $path[2] ?? null),
-			'items' => $this->legacyCodexTarget($version, 'items', $path[1] ?? null),
-			default => CanonicalVersion::path($version, ['planner']),
-		});
-	}
-
-	private function legacyCodexTarget(Version $version, ?string $section, ?string $entrySlug): string
-	{
-		if ($section === null || !in_array($section, self::LEGACY_CODEX_SECTIONS, true)) {
-			return CanonicalVersion::path($version, ['codex']);
-		}
-		if ($entrySlug !== null) {
-			foreach ($this->versionMetaIndex->forVersion($version)[$section] ?? [] as $className => $entry) {
-				if (self::webalize($entry['name']) === $entrySlug) {
-					return CanonicalVersion::path($version, ['codex', $section, (string) $className]);
-				}
-			}
-		}
-
-		return CanonicalVersion::path($version, ['codex', $section]);
-	}
-
-	/** The old site's slug rule, as LegacyUrlRedirectComponent replicates it. */
-	private static function webalize(string $name): string
-	{
-		return mb_strtolower(str_replace(['™', ':'], '', (string) preg_replace('~[\s|.]+~u', '-', $name)));
-	}
-
 	private function share(string $uuid): ?PageMeta
 	{
 		if (preg_match(self::UUID_PATTERN, $uuid) !== 1) {
@@ -446,16 +399,13 @@ class MetaResolver
 		}
 
 		$root = $share['root'];
-		$snapshotVersion = is_array($share['version']) ? $share['version'] : [];
-		$version = is_string($snapshotVersion['id'] ?? null) ? $this->versionRepository->getByUuid($snapshotVersion['id']) : null;
-		$versionName = $version?->name ?? (is_string($snapshotVersion['name'] ?? null) ? $snapshotVersion['name'] : '');
-		$name = is_string($root['name'] ?? null) ? $root['name'] : '';
+		[$version, $versionName] = $this->snapshotVersion($share['version']);
 
 		if ($share['type'] === 'folder') {
 			$count = $this->countPlans($root);
 
 			return new PageMeta(
-				MetaText::title($name),
+				MetaText::title(is_string($root['name'] ?? null) ? $root['name'] : ''),
 				MetaText::description(sprintf('Shared folder with %d %s for Satisfactory (%s).', $count, $count === 1 ? 'plan' : 'plans', $versionName)
 					. $this->supporterNote($share['sharedBySupporter'] ?? false)),
 				null,
@@ -463,15 +413,7 @@ class MetaResolver
 			);
 		}
 
-		return new PageMeta(
-			MetaText::title($name),
-			$this->withSupporterNote(
-				sprintf('Shared production plan for Satisfactory (%s).', $versionName),
-				$share['sharedBySupporter'] ?? false,
-			),
-			$version !== null ? $this->planImage($version, $root['data'] ?? null) : null,
-			'share-plan',
-		);
+		return $this->planMeta($root, $version, sprintf('Shared production plan for Satisfactory (%s).', $versionName), $share['sharedBySupporter'] ?? false, 'share-plan');
 	}
 
 	private function planLink(string $uuid): ?PageMeta
@@ -484,20 +426,32 @@ class MetaResolver
 			return null;
 		}
 
-		$root = $payload['root'];
-		$version = is_string($payload['version']['id'] ?? null) ? $this->versionRepository->getByUuid($payload['version']['id']) : null;
-		$versionName = $version?->name ?? (is_string($payload['version']['name'] ?? null) ? $payload['version']['name'] : '');
+		[$version, $versionName] = $this->snapshotVersion($payload['version'] ?? null);
+
+		return $this->planMeta($payload['root'], $version, sprintf('Production plan for Satisfactory (%s).', $versionName), $payload['sharedBySupporter'] ?? false, 'plan');
+	}
+
+	/** @return array{?Version, string} the version the snapshot names, and its current name (else the one in the snapshot) */
+	private function snapshotVersion(mixed $snapshot): array
+	{
+		$snapshot = is_array($snapshot) ? $snapshot : [];
+		$version = is_string($snapshot['id'] ?? null) ? $this->versionRepository->getByUuid($snapshot['id']) : null;
+
+		return [$version, $version?->name ?? (is_string($snapshot['name'] ?? null) ? $snapshot['name'] : '')];
+	}
+
+	/** @param array<string, mixed> $root */
+	private function planMeta(array $root, ?Version $version, string $description, mixed $sharedBySupporter, string $type): PageMeta
+	{
 		return new PageMeta(
 			MetaText::title(is_string($root['name'] ?? null) ? $root['name'] : ''),
-			$this->withSupporterNote(
-				sprintf('Production plan for Satisfactory (%s).', $versionName),
-				$payload['sharedBySupporter'] ?? false,
-			),
+			$this->withSupporterNote($description, $sharedBySupporter),
 			$version !== null ? $this->planImage($version, $root['data'] ?? null) : null,
-			'plan',
+			$type,
 		);
 	}
 
+	/** Not withSupporterNote(): the note must be part of the text MetaText::description() shortens, not appended after it. */
 	private function supporterNote(mixed $sharedBySupporter): string
 	{
 		return $sharedBySupporter === true ? ' ' . MetaText::SUPPORTER_NOTE : '';

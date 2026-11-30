@@ -9,6 +9,8 @@ use greeny\SatisfactoryTools\Api\Model\Services\WorldDataException;
 use greeny\SatisfactoryTools\Api\Model\Services\WorldDataService;
 use greeny\SatisfactoryTools\Api\Model\Services\WorldFileStorage;
 use JsonException;
+use Nette\IOException;
+use Nette\Utils\FileSystem;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -82,16 +84,9 @@ class AttachWorldCommand extends Command
 
 		try {
 			foreach ($versions as $version) {
-				$paths = [$version->dataPath];
-				foreach ($version->builds as $build) {
-					$paths[] = $build->dataPath;
-				}
-				foreach (array_unique($paths) as $path) {
-					$data = $this->dataFiles->read($path);
-					$data['metadata'] = array_replace(is_array($data['metadata'] ?? null) ? $data['metadata'] : [], $stamp);
-					$this->dataFiles->write($path, $data);
+				$this->dataFiles->mergeMetadata($version, $stamp, static function (string $path) use ($io, $version): void {
 					$io->writeln(sprintf('<info>%s</info> %s', $version->slug, $path));
-				}
+				});
 			}
 		} catch (\RuntimeException $e) {
 			$io->error($e->getMessage());
@@ -108,12 +103,10 @@ class AttachWorldCommand extends Command
 		if ($file === '') {
 			return 'Option --references is required.';
 		}
-		$contents = @file_get_contents($file); // @ intentional
-		if ($contents === false) {
-			return sprintf('Could not read %s.', $file);
-		}
 		try {
-			$references = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
+			$references = json_decode(FileSystem::read($file), true, flags: JSON_THROW_ON_ERROR);
+		} catch (IOException) {
+			return sprintf('Could not read %s.', $file);
 		} catch (JsonException) {
 			return sprintf('%s is not valid JSON.', $file);
 		}
@@ -137,10 +130,7 @@ class AttachWorldCommand extends Command
 	private function resolveVersions(array $slugs, bool $all): array|string
 	{
 		if ($all) {
-			return array_values(array_filter(
-				$this->versionRepository->getPublic(),
-				static fn (Version $version): bool => $version->slug !== null,
-			));
+			return $this->versionRepository->getOfficialWithSlug();
 		}
 		if ($slugs === []) {
 			return 'Pass version slugs or --all.';
@@ -148,8 +138,8 @@ class AttachWorldCommand extends Command
 
 		$versions = [];
 		foreach ($slugs as $slug) {
-			$version = $this->versionRepository->getBySlug((string) $slug);
-			if ($version === null || $version->custom) {
+			$version = $this->versionRepository->getOfficialBySlug((string) $slug);
+			if ($version === null) {
 				return sprintf('Official version "%s" not found.', $slug);
 			}
 			$versions[] = $version;

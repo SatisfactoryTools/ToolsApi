@@ -10,7 +10,6 @@ use greeny\SatisfactoryTools\Api\Model\Repositories\PlanRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\ShareRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\VersionBuildRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\VersionRepository;
-use JsonException;
 use Ramsey\Uuid\Uuid;
 
 /**
@@ -28,7 +27,7 @@ class OfficialVersionRegistry
 		private readonly FolderRepository $folderRepository,
 		private readonly ShareRepository $shareRepository,
 		private readonly PlannerFingerprint $fingerprint,
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
@@ -61,8 +60,8 @@ class OfficialVersionRegistry
 		$current = isset($build->version) ? $build->version : null;
 
 		if ($attachSlug !== null) {
-			$target = $this->versionRepository->getBySlug($attachSlug);
-			if ($target === null || $target->custom) {
+			$target = $this->versionRepository->getOfficialBySlug($attachSlug);
+			if ($target === null) {
 				throw new \RuntimeException(sprintf('Official version "%s" not found.', $attachSlug));
 			}
 			if ($target->experimental !== $experimental || $target->ficsmas !== $ficsmas) {
@@ -258,7 +257,7 @@ class OfficialVersionRegistry
 			}
 		}
 
-		$mtime = @filemtime($this->absolutePath($dataPath)); // @ intentional
+		$mtime = @filemtime($this->files->path($dataPath)); // @ intentional
 
 		return $mtime !== false ? (new DateTimeImmutable())->setTimestamp($mtime) : new DateTimeImmutable();
 	}
@@ -266,23 +265,7 @@ class OfficialVersionRegistry
 	/** @return array<string, mixed>|null */
 	private function readFile(string $dataPath): ?array
 	{
-		$contents = @file_get_contents($this->absolutePath($dataPath)); // @ intentional
-		if ($contents === false) {
-			return null;
-		}
-
-		try {
-			$data = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException) {
-			return null;
-		}
-
-		return is_array($data) ? $data : null;
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
+		return $this->files->tryReadJson($dataPath);
 	}
 
 }

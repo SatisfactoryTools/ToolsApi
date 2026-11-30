@@ -3,7 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Schema\Responses;
 
 /** @template T */
-abstract class ArrayableResponse
+abstract class ArrayableResponse extends JsonResponseBody
 {
 
 	/** @return array<T> */
@@ -13,12 +13,6 @@ abstract class ArrayableResponse
 			static fn($entity) => static::fromEntity($entity),
 			$array
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 	/** @param T $entity */

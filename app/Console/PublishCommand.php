@@ -10,6 +10,7 @@ use greeny\SatisfactoryTools\Api\Model\Services\VersionDataFile;
 use greeny\SatisfactoryTools\Api\Model\Services\WorldDataException;
 use greeny\SatisfactoryTools\Api\Model\Services\WorldDataService;
 use greeny\SatisfactoryTools\Api\Model\Services\WorldFileStorage;
+use greeny\SatisfactoryTools\Api\Model\Services\WwwFiles;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -36,6 +37,7 @@ class PublishCommand extends Command
 		private readonly WorldDataService $worldDataService,
 		private readonly WorldFileStorage $worldFiles,
 		private readonly VersionDataFile $dataFiles,
+		private readonly WwwFiles $files,
 	)
 	{
 		parent::__construct();
@@ -90,7 +92,7 @@ class PublishCommand extends Command
 		$variants = [];
 		foreach (self::VARIANTS as $variant) {
 			$dataPath = sprintf('data/versions/%s-%s%s.json', $branch, $buildId, $variant['suffix']);
-			if (!is_file($this->dataFiles->absolutePath($dataPath))) {
+			if (!is_file($this->files->path($dataPath))) {
 				$io->error(sprintf('Data file not found: %s', $dataPath));
 				return Command::FAILURE;
 			}
@@ -105,8 +107,9 @@ class PublishCommand extends Command
 			try {
 				$worldSource = $this->worldFiles->sourceFile($this->dataFiles->read($variants[0]['dataPath'])['metadata']['worldSource'] ?? null);
 				$io->writeln(sprintf('Generating world data (seed 0, mode none, purity no-change) from %s...', $worldSource !== null ? basename($worldSource) : 'the default world'));
-				$worldData = $this->worldDataService->generate(0, worldFile: $worldSource);
-				$worldNodes = $this->worldFiles->storeNodes($this->worldDataService->generateNodes(0, worldFile: $worldSource));
+				$nodes = $this->worldDataService->generateNodes(0, worldFile: $worldSource);
+				$worldData = $this->worldDataService->aggregate($nodes, 0, WorldDataService::DEFAULT_MODE, WorldDataService::DEFAULT_PURITY);
+				$worldNodes = $this->worldFiles->storeNodes($nodes);
 			} catch (WorldDataException $e) {
 				$io->error('World data generation failed: ' . $e->getMessage());
 				$io->note('Fix the world-data generator configuration, or re-run with --skip-world-data.');
@@ -170,8 +173,8 @@ class PublishCommand extends Command
 	{
 		$resolved = [];
 		foreach ($slugs as $slug) {
-			$version = $this->versionRepository->getBySlug((string) $slug);
-			if ($version === null || $version->custom) {
+			$version = $this->versionRepository->getOfficialBySlug((string) $slug);
+			if ($version === null) {
 				return sprintf('Official version "%s" not found.', $slug);
 			}
 			$key = (int) $version->ficsmas;

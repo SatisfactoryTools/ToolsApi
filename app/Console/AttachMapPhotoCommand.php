@@ -2,9 +2,9 @@
 
 namespace greeny\SatisfactoryTools\Api\Console;
 
-use greeny\SatisfactoryTools\Api\Model\Entities\Version;
 use greeny\SatisfactoryTools\Api\Model\Repositories\VersionRepository;
 use greeny\SatisfactoryTools\Api\Model\Services\VersionDataFile;
+use greeny\SatisfactoryTools\Api\Model\Services\WwwFiles;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -21,6 +21,7 @@ class AttachMapPhotoCommand extends Command
 	public function __construct(
 		private readonly VersionRepository $versionRepository,
 		private readonly VersionDataFile $dataFiles,
+		private readonly WwwFiles $files,
 	)
 	{
 		parent::__construct();
@@ -38,25 +39,22 @@ class AttachMapPhotoCommand extends Command
 		$io = new SymfonyStyle($input, $output);
 
 		$id = (string) $input->getArgument('id');
-		if (preg_match('/^[0-9a-f]+$/', $id) !== 1 || !is_file($this->dataFiles->absolutePath('data/maps/' . $id . '/photo.json'))) {
+		if (preg_match('/^[0-9a-f]+$/', $id) !== 1 || !is_file($this->files->path('data/maps/' . $id . '/photo.json'))) {
 			$io->error(sprintf('Photo map %s is not published.', $id));
 			return Command::FAILURE;
 		}
 
 		$slugs = array_map('strval', (array) $input->getArgument('slugs'));
 		if ($input->getOption('all')) {
-			$versions = array_values(array_filter(
-				$this->versionRepository->getPublic(),
-				static fn (Version $version): bool => $version->slug !== null,
-			));
+			$versions = $this->versionRepository->getOfficialWithSlug();
 		} elseif ($slugs === []) {
 			$io->error('Pass version slugs or --all.');
 			return Command::FAILURE;
 		} else {
 			$versions = [];
 			foreach ($slugs as $slug) {
-				$version = $this->versionRepository->getBySlug($slug);
-				if ($version === null || $version->custom) {
+				$version = $this->versionRepository->getOfficialBySlug($slug);
+				if ($version === null) {
 					$io->error(sprintf('Official version "%s" not found.', $slug));
 					return Command::FAILURE;
 				}
@@ -66,16 +64,9 @@ class AttachMapPhotoCommand extends Command
 
 		try {
 			foreach ($versions as $version) {
-				$paths = [$version->dataPath];
-				foreach ($version->builds as $build) {
-					$paths[] = $build->dataPath;
-				}
-				foreach (array_unique($paths) as $path) {
-					$data = $this->dataFiles->read($path);
-					$data['metadata'] = array_replace(is_array($data['metadata'] ?? null) ? $data['metadata'] : [], ['mapPhoto' => $id]);
-					$this->dataFiles->write($path, $data);
+				$this->dataFiles->mergeMetadata($version, ['mapPhoto' => $id], static function (string $path) use ($io, $version): void {
 					$io->writeln(sprintf('<info>%s</info> %s', $version->slug, $path));
-				}
+				});
 			}
 		} catch (\RuntimeException $e) {
 			$io->error($e->getMessage());

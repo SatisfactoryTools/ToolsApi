@@ -21,7 +21,7 @@ class HelpImageStorage
 	private const string DIR = 'data/help/images';
 
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
@@ -36,12 +36,8 @@ class HelpImageStorage
 	public function store(UuidInterface $uuid, string $bytes, string $extension): string
 	{
 		$relativePath = self::DIR . '/' . $uuid->toString() . '.' . $extension;
-		$absolute = $this->absolutePath($relativePath);
-
-		$dir = dirname($absolute);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create directory: %s', $dir));
-		}
+		$absolute = $this->files->path($relativePath);
+		$this->files->ensureDir(dirname($absolute));
 
 		if (@file_put_contents($absolute, $bytes) === false) { // @ intentional
 			throw new RuntimeException(sprintf('Could not write help image: %s', $relativePath));
@@ -56,15 +52,10 @@ class HelpImageStorage
 			return;
 		}
 
-		$absolute = $this->absolutePath($relativePath);
+		$absolute = $this->files->path($relativePath);
 		if (is_file($absolute)) {
 			@unlink($absolute); // @ intentional
 		}
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
 	}
 
 }

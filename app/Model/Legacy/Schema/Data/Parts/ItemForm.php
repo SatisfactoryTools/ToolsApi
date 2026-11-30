@@ -9,9 +9,4 @@ enum ItemForm: string
 	case Liquid = 'liquid';
 	case Gas = 'gas';
 
-	public function isFluid(): bool
-	{
-		return $this !== self::Solid;
-	}
-
 }

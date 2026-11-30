@@ -21,7 +21,7 @@ class Version
 	#[ORM\Column]
 	public string $name;
 
-	#[ORM\Column]
+	#[ORM\Column(unique: true)]
 	public ?string $slug;
 
 	#[ORM\Column]

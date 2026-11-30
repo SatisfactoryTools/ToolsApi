@@ -4,6 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Model\Repositories;
 
 use Doctrine\ORM\QueryBuilder;
 use greeny\SatisfactoryTools\Api\Model\Entities\HelpArticle;
+use Ramsey\Uuid\UuidInterface;
 
 /** @extends BaseRepository<HelpArticle> */
 class HelpArticleRepository extends BaseRepository
@@ -24,7 +25,7 @@ class HelpArticleRepository extends BaseRepository
 			->getResult();
 	}
 
-	public function getByUuid(string $uuid): ?HelpArticle
+	public function getByUuid(UuidInterface $uuid): ?HelpArticle
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid]);
 	}

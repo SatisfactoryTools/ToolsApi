@@ -20,6 +20,7 @@ use greeny\SatisfactoryTools\Api\Schema\Responses\ModResponse;
 use greeny\SatisfactoryTools\Api\Schema\Responses\ModVersionResponse;
 use Nette\Http\IResponse;
 use Ramsey\Uuid\Uuid;
+use Ramsey\Uuid\UuidInterface;
 
 #[Path('/mods')]
 class ModsController extends BaseV1Controller
@@ -38,8 +39,7 @@ class ModsController extends BaseV1Controller
 	#[Method('GET')]
 	public function list(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 
 		$mods = $user !== null
 			? $this->modRepository->getVisibleToUser($user)
@@ -53,19 +53,20 @@ class ModsController extends BaseV1Controller
 
 	#[Path('/{uuid}')]
 	#[Method('GET')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function get(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
+		$uuid = $this->getUuidParameter($request);
 
-		$mod = $user !== null
-			? $this->modRepository->getByUuidVisibleToUser((string) $this->getUuidParameter($request), $user)
-			: $this->publicMod((string) $this->getUuidParameter($request));
+		$mod = match (true) {
+			$uuid === null => null,
+			$user !== null => $this->modRepository->getByUuidVisibleToUser($uuid, $user),
+			default => $this->publicMod($uuid),
+		};
 
 		if ($mod === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod not found');
 		}
 
 		return $response->writeJsonBody(ModResponse::fromEntity($mod, $user)->toArray());
@@ -75,26 +76,19 @@ class ModsController extends BaseV1Controller
 	#[Method('POST')]
 	public function create(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		$user = $this->requireUser($request);
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
 		$body = $this->parseBody($request);
-		$nameError = $this->nameError($body['name'] ?? '', 'name');
-		if ($nameError !== null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $nameError]);
-		}
-		$name = trim((string) ($body['name'] ?? ''));
-		if ($name === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field name is required']);
+		$name = $this->validName($response, $body['name'] ?? '', 'Field name is required');
+		if ($name instanceof ApiResponse) {
+			return $name;
 		}
 
 		if ($this->modRepository->countByUser($user) >= $this->quotas->mods) {
-			return $response->withStatus(IResponse::S403_Forbidden)
-				->writeJsonBody(['error' => 'You have reached the limit of ' . $this->quotas->mods . ' mods.']);
+			return $this->error($response, IResponse::S403_Forbidden, 'You have reached the limit of ' . $this->quotas->mods . ' mods.');
 		}
 
 		$mod = new Mod();
@@ -111,32 +105,25 @@ class ModsController extends BaseV1Controller
 
 	#[Path('/{uuid}')]
 	#[Method('PUT')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function update(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		$user = $this->requireUser($request);
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
-		$mod = $this->modRepository->getByUuidAndOwner((string) $this->getUuidParameter($request), $user);
+		$mod = $this->ownMod($request, $user);
 		if ($mod === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod not found');
 		}
 
 		$body = $this->parseBody($request);
 
 		if (isset($body['name'])) {
-			$nameError = $this->nameError($body['name'], 'name');
-			if ($nameError !== null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => $nameError]);
-			}
-			$name = trim($body['name']);
-			if ($name === '') {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field name must not be empty']);
+			$name = $this->validName($response, $body['name'], 'Field name must not be empty');
+			if ($name instanceof ApiResponse) {
+				return $name;
 			}
 			$mod->name = $name;
 		}
@@ -152,18 +139,17 @@ class ModsController extends BaseV1Controller
 
 	#[Path('/{uuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function delete(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		$user = $this->requireUser($request);
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
-		$mod = $this->modRepository->getByUuidAndOwner((string) $this->getUuidParameter($request), $user);
+		$mod = $this->ownMod($request, $user);
 		if ($mod === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod not found');
 		}
 
 		$modVersions = $mod->versions->toArray();
@@ -186,40 +172,31 @@ class ModsController extends BaseV1Controller
 
 	#[Path('/{uuid}/versions')]
 	#[Method('POST')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function createVersion(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		$user = $this->requireUser($request);
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
-		$mod = $this->modRepository->getByUuidAndOwner((string) $this->getUuidParameter($request), $user);
+		$mod = $this->ownMod($request, $user);
 		if ($mod === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod not found');
 		}
 
 		$body = $this->parseBody($request);
-		$nameError = $this->nameError($body['name'] ?? '', 'name');
-		if ($nameError !== null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $nameError]);
-		}
-		$name = trim((string) ($body['name'] ?? ''));
-		if ($name === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field name is required']);
+		$name = $this->validName($response, $body['name'] ?? '', 'Field name is required');
+		if ($name instanceof ApiResponse) {
+			return $name;
 		}
 
 		if ($this->modVersionRepository->countByMod($mod) >= $this->quotas->modVersions) {
-			return $response->withStatus(IResponse::S403_Forbidden)
-				->writeJsonBody(['error' => 'A mod can have at most ' . $this->quotas->modVersions . ' versions.']);
+			return $this->error($response, IResponse::S403_Forbidden, 'A mod can have at most ' . $this->quotas->modVersions . ' versions.');
 		}
 
 		if (array_key_exists('data', $body) && $body['data'] !== null && !is_array($body['data'])) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field data must be a JSON object or null']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field data must be a JSON object or null');
 		}
 
 		$modVersion = new ModVersion();
@@ -240,39 +217,32 @@ class ModsController extends BaseV1Controller
 
 	#[Path('/{uuid}/versions/{versionUuid}')]
 	#[Method('PUT')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'versionUuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'versionUuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function updateVersion(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		$user = $this->requireUser($request);
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
-		$mod = $this->modRepository->getByUuidAndOwner((string) $this->getUuidParameter($request), $user);
+		$mod = $this->ownMod($request, $user);
 		if ($mod === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod not found');
 		}
 
-		$modVersion = $this->modVersionRepository->getByUuidAndMod($this->getUuidParameter($request, 'versionUuid'), $mod);
+		$versionUuid = $this->getUuidParameter($request, 'versionUuid');
+		$modVersion = $versionUuid !== null ? $this->modVersionRepository->getByUuidAndMod($versionUuid, $mod) : null;
 		if ($modVersion === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod version not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod version not found');
 		}
 
 		$body = $this->parseBody($request);
 
 		if (isset($body['name'])) {
-			$nameError = $this->nameError($body['name'], 'name');
-			if ($nameError !== null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => $nameError]);
-			}
-			$name = trim($body['name']);
-			if ($name === '') {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field name must not be empty']);
+			$name = $this->validName($response, $body['name'], 'Field name must not be empty');
+			if ($name instanceof ApiResponse) {
+				return $name;
 			}
 			$modVersion->name = $name;
 		}
@@ -287,8 +257,7 @@ class ModsController extends BaseV1Controller
 			} elseif (is_array($body['data'])) {
 				$modVersion->dataPath = $this->modDataStorage->store($modVersion->uuid, $body['data']);
 			} else {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field data must be a JSON object or null']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Field data must be a JSON object or null');
 			}
 		}
 
@@ -299,25 +268,24 @@ class ModsController extends BaseV1Controller
 
 	#[Path('/{uuid}/versions/{versionUuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'versionUuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'versionUuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function deleteVersion(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		$user = $this->requireUser($request);
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
-		$mod = $this->modRepository->getByUuidAndOwner((string) $this->getUuidParameter($request), $user);
+		$mod = $this->ownMod($request, $user);
 		if ($mod === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod not found');
 		}
 
-		$modVersion = $this->modVersionRepository->getByUuidAndMod($this->getUuidParameter($request, 'versionUuid'), $mod);
+		$versionUuid = $this->getUuidParameter($request, 'versionUuid');
+		$modVersion = $versionUuid !== null ? $this->modVersionRepository->getByUuidAndMod($versionUuid, $mod) : null;
 		if ($modVersion === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Mod version not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Mod version not found');
 		}
 
 		if ($this->modVersionRepository->countVersionsUsing([$modVersion]) > 0) {
@@ -335,24 +303,23 @@ class ModsController extends BaseV1Controller
 		return $response->withStatus(IResponse::S204_NoContent);
 	}
 
-	private function publicMod(string $uuid): ?Mod
+	private function publicMod(UuidInterface $uuid): ?Mod
 	{
 		$mod = $this->modRepository->getByUuid($uuid);
 		return $mod !== null && $mod->public ? $mod : null;
 	}
 
-	private function requireUser(ApiRequest $request): ?User
+	private function ownMod(ApiRequest $request, User $user): ?Mod
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		return $user;
+		$uuid = $this->getUuidParameter($request);
+
+		return $uuid !== null ? $this->modRepository->getByUuidAndOwner($uuid, $user) : null;
 	}
 
 	/** Custom versions others may use are built from it, and they would silently change if it went away. */
 	private function usedByVersions(ApiResponse $response, string $subject): ApiResponse
 	{
-		return $response->withStatus(IResponse::S409_Conflict)
-			->writeJsonBody(['error' => $subject . ' is used by a custom game version, so it cannot be deleted.']);
+		return $this->error($response, IResponse::S409_Conflict, $subject . ' is used by a custom game version, so it cannot be deleted.');
 	}
 
 	/** @param ModVersion[] $dependents */
@@ -363,14 +330,7 @@ class ModsController extends BaseV1Controller
 			$dependents,
 		));
 
-		return $response->withStatus(IResponse::S409_Conflict)
-			->writeJsonBody(['error' => $subject . ' is needed by ' . implode(', ', $names) . ', so it cannot be deleted.']);
-	}
-
-	private function unauthorized(ApiResponse $response): ApiResponse
-	{
-		return $response->withStatus(IResponse::S401_Unauthorized)
-			->writeJsonBody(['error' => 'Unauthorized']);
+		return $this->error($response, IResponse::S409_Conflict, $subject . ' is needed by ' . implode(', ', $names) . ', so it cannot be deleted.');
 	}
 
 }

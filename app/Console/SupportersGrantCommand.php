@@ -2,11 +2,9 @@
 
 namespace greeny\SatisfactoryTools\Api\Console;
 
-use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Repositories\UserRepository;
 use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterEmailEntry;
 use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterService;
-use Ramsey\Uuid\Uuid;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputArgument;
@@ -63,7 +61,7 @@ class SupportersGrantCommand extends Command
 			return Command::SUCCESS;
 		}
 
-		$user = $this->findUser($who);
+		$user = $this->userRepository->getByLoginOrUuid($who);
 		if ($user === null) {
 			$io->error('No account with login or id ' . $who);
 			return Command::FAILURE;
@@ -73,11 +71,6 @@ class SupportersGrantCommand extends Command
 		$io->success(sprintf('%s is a supporter since %s.', $user->login, $supporter->since->format('Y-m-d')));
 
 		return Command::SUCCESS;
-	}
-
-	private function findUser(string $who): ?User
-	{
-		return Uuid::isValid($who) ? $this->userRepository->getByUuid($who) : $this->userRepository->getByLogin($who);
 	}
 
 }

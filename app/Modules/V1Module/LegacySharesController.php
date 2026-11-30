@@ -46,7 +46,7 @@ class LegacySharesController extends BaseV1Controller
 	{
 		$slug = (string) $request->getParameter('slug');
 		if (preg_match(self::SLUG_PATTERN, $slug) !== 1) {
-			return $this->notFound($response);
+			return $this->shareNotFound($response);
 		}
 
 		$tableExists = true;
@@ -67,25 +67,22 @@ class LegacySharesController extends BaseV1Controller
 		}
 
 		if (!$this->legacyShareFetcher->isEnabled() || $this->legacyShareFetcher->isKnownMiss($slug)) {
-			return $this->notFound($response);
+			return $this->shareNotFound($response);
 		}
 
 		try {
 			$this->rateLimiter->hit('legacyShareFetch', ClientIp::of($request));
 			$data = $this->legacyShareFetcher->fetch($slug);
 		} catch (RateLimitExceeded $e) {
-			return $response->withStatus(IResponse::S429_TooManyRequests)
-				->withHeader('Retry-After', (string) $e->retryAfter)
-				->writeJsonBody(['error' => $e->getMessage()]);
+			return $this->tooManyRequests($response, $e);
 		} catch (LegacyShareFetchException $e) {
 			$this->logger->warning('Could not fetch legacy share ' . $slug . ': ' . $e->getMessage(), ['exception' => $e]);
 
-			return $response->withStatus(IResponse::S502_BadGateway)
-				->writeJsonBody(['error' => 'Could not load the share from the old Satisfactory Tools']);
+			return $this->error($response, IResponse::S502_BadGateway, 'Could not load the share from the old Satisfactory Tools');
 		}
 
 		if ($data === null) {
-			return $this->notFound($response);
+			return $this->shareNotFound($response);
 		}
 
 		if ($tableExists) {
@@ -116,10 +113,9 @@ class LegacySharesController extends BaseV1Controller
 			->withHeader('Cache-Control', self::CACHE_CONTROL);
 	}
 
-	private function notFound(ApiResponse $response): ApiResponse
+	private function shareNotFound(ApiResponse $response): ApiResponse
 	{
-		return $response->withStatus(IResponse::S404_NotFound)
-			->writeJsonBody(['error' => 'Share not found']);
+		return $this->error($response, IResponse::S404_NotFound, 'Share not found');
 	}
 
 }

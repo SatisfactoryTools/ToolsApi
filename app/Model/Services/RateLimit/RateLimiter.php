@@ -24,11 +24,6 @@ class RateLimiter
 	{
 	}
 
-	public function hasLimit(string $name): bool
-	{
-		return isset($this->limits[$name]);
-	}
-
 	/** @throws RateLimitExceeded */
 	public function hit(string $name, string $subject): void
 	{

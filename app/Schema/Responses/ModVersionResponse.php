@@ -4,7 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Schema\Responses;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\ModVersion;
 
-class ModVersionResponse
+class ModVersionResponse extends JsonResponseBody
 {
 
 	public function __construct(
@@ -34,12 +34,6 @@ class ModVersionResponse
 				$modVersion->dependencies->toArray(),
 			)),
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 }

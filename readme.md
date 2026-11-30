@@ -101,7 +101,8 @@ with `503` and `Retry-After: 30` before it loads the autoloader - so it holds ev
 {"status": "error", "code": 503, "message": "The API is temporarily unavailable, a deployment is in progress. Please try again in a moment."}
 ```
 
-CORS headers are still sent and `OPTIONS` preflights still answer `204`, so browsers see the
+CORS headers are still sent (the requesting origin is echoed, since the allowlist lives in the
+config that is not loaded yet) and `OPTIONS` preflights still answer `204`, so browsers see the
 503 instead of a CORS error. Static files under `www/data/` are served by Apache directly and
 keep working. The CLI (`bin/console`) ignores the flag.
 
@@ -111,6 +112,31 @@ Toggle it by hand with:
 touch maintenance.flag   # take the API down
 rm maintenance.flag      # bring it back
 ```
+
+Allowed origins
+---------------
+
+The hosted API serves only the official frontend; forks run their own backend. `CorsMiddleware`
+runs before routing and checks the `Origin` header against `apiAllowedOrigins` (comma-separated,
+exact match). When it is empty, every origin is allowed (local development, self-hosting).
+
+```neon
+parameters:
+	apiAllowedOrigins: 'https://www.satisfactorytools.com,https://new.satisfactorytools.com,tauri://localhost,http://tauri.localhost'
+```
+
+- allowed origin: the origin is echoed in `Access-Control-Allow-Origin` (never `*`), with `Vary: Origin`
+- other origin: `403` (preflights too), logged to `log/info.log` with origin, path, time and client IP:
+
+  ```json
+  {"error": "This API serves only the official Satisfactory Tools app. Forks are welcome, but they need to run their own backend.", "code": 403, "reason": "officialAppOnly"}
+  ```
+
+- no `Origin` (server-to-server, CLI, the desktop updater): allowed, rate limits apply as usual
+
+The desktop app's webview sends `tauri://localhost` (macOS, Linux) or `http://tauri.localhost`
+(Windows). Static files in `www/data/` and `www/desktop/` never reach PHP, so their `.htaccess`
+files keep their own copy of the official origins (plus `localhost` for development).
 
 Authentication
 --------------
@@ -276,7 +302,7 @@ www/desktop/{version}/{file}          installers, update bundles and their .sig 
 ```
 
 Apache serves them as static files (the front controller only takes paths that are not
-existing files), with `Access-Control-Allow-Origin: *`, no directory listings, installers as
+existing files), with CORS for the official origins only (see "Allowed origins"), no directory listings, installers as
 `application/octet-stream` and `Cache-Control: no-cache` on `latest.json`, so clients always
 revalidate the manifest. Stale versions are not pruned automatically.
 

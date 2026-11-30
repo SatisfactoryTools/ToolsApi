@@ -3,6 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Model\Repositories;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\HelpImage;
+use Ramsey\Uuid\UuidInterface;
 
 /** @extends BaseRepository<HelpImage> */
 class HelpImageRepository extends BaseRepository
@@ -14,7 +15,7 @@ class HelpImageRepository extends BaseRepository
 		return $this->getRepository()->findBy([], ['uploadedAt' => 'DESC']);
 	}
 
-	public function getByUuid(string $uuid): ?HelpImage
+	public function getByUuid(UuidInterface $uuid): ?HelpImage
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid]);
 	}

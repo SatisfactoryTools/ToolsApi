@@ -7,6 +7,7 @@ use greeny\SatisfactoryTools\Api\Model\Entities\ModVersion;
 use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Entities\Version;
 use Ramsey\Uuid\Uuid;
+use Ramsey\Uuid\UuidInterface;
 
 /** @extends BaseRepository<Version> */
 class VersionRepository extends BaseRepository
@@ -56,7 +57,7 @@ class VersionRepository extends BaseRepository
 			->getResult();
 	}
 
-	public function getByUuid(string $uuid): ?Version
+	public function getByUuid(UuidInterface|string $uuid): ?Version
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid]);
 	}
@@ -69,6 +70,20 @@ class VersionRepository extends BaseRepository
 	public function getBySlug(string $slug): ?Version
 	{
 		return $this->getRepository()->findOneBy(['slug' => $slug]);
+	}
+
+	public function getOfficialBySlug(string $slug): ?Version
+	{
+		return $this->getRepository()->findOneBy(['slug' => $slug, 'custom' => false]);
+	}
+
+	/** @return list<Version> */
+	public function getOfficialWithSlug(): array
+	{
+		return array_values(array_filter(
+			$this->getPublic(),
+			static fn (Version $version): bool => $version->slug !== null,
+		));
 	}
 
 	public function getByDataPath(string $dataPath): ?Version

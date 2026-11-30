@@ -12,46 +12,37 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use greeny\SatisfactoryTools\Api\Model\Entities\Folder;
 use greeny\SatisfactoryTools\Api\Model\Entities\Plan;
-use greeny\SatisfactoryTools\Api\Model\Entities\User;
-use greeny\SatisfactoryTools\Api\Model\Entities\Version;
 use greeny\SatisfactoryTools\Api\Model\Repositories\FolderRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\PlanRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\VersionRepository;
 use greeny\SatisfactoryTools\Api\Model\Services\UserQuotas;
 use greeny\SatisfactoryTools\Api\Schema\Responses\PlanResponse;
 use Nette\Http\IResponse;
-use Ramsey\Uuid\Uuid;
 
 #[Path('/versions')]
-class PlansController extends BaseV1Controller
+class PlansController extends VersionScopedController
 {
 
 	public function __construct(
 		private readonly PlanRepository $planRepository,
-		private readonly VersionRepository $versionRepository,
+		VersionRepository $versionRepository,
 		private readonly FolderRepository $folderRepository,
 		private readonly UserQuotas $quotas,
 	)
 	{
+		parent::__construct($versionRepository);
 	}
 
 	#[Path('/{version}/plans')]
 	#[Method('GET')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function list(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
+		$resolved = $this->resolveUserAndVersion($request, $response);
+		if ($resolved instanceof ApiResponse) {
+			return $resolved;
 		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
+		[$user, $version] = $resolved;
 
 		$folders = $this->folderRepository->getByUserAndVersion($user, $version);
 		$plans = $this->planRepository->getByUserAndVersion($user, $version);
@@ -61,49 +52,41 @@ class PlansController extends BaseV1Controller
 
 	#[Path('/{version}/plans')]
 	#[Method('POST')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function create(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
+		$resolved = $this->resolveUserAndVersion($request, $response);
+		if ($resolved instanceof ApiResponse) {
+			return $resolved;
 		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
+		[$user, $version] = $resolved;
 
 		$body = $this->parseBody($request);
 
-		$nameError = $this->nameError($body['name'] ?? '', 'name');
-		if ($nameError !== null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $nameError]);
+		$name = $this->validName($response, $body['name'] ?? '');
+		if ($name instanceof ApiResponse) {
+			return $name;
+		}
+
+		$invalid = $this->nonScalarField($response, $body, 'id', 'data');
+		if ($invalid !== null) {
+			return $invalid;
 		}
 
 		$id = trim((string) ($body['id'] ?? ''));
-		$name = trim((string) ($body['name'] ?? ''));
 		$data = (string) ($body['data'] ?? '{}');
 
 		if ($id === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field id is required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field id is required');
 		}
 
-		try {
-			$uuid = Uuid::fromString($id);
-		} catch (\InvalidArgumentException) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field id is not a valid UUID']);
+		$uuid = $this->toUuid($id);
+		if ($uuid === null) {
+			return $this->error($response, IResponse::S400_BadRequest, 'Field id is not a valid UUID');
 		}
 
 		if (isset($body['folder']) && isset($body['parent'])) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'A plan cannot have both a folder and a parent plan']);
+			return $this->error($response, IResponse::S400_BadRequest, 'A plan cannot have both a folder and a parent plan');
 		}
 
 		$folder = null;
@@ -111,8 +94,7 @@ class PlansController extends BaseV1Controller
 			$folderUuid = $this->toUuid($body['folder']);
 			$folder = $folderUuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($folderUuid, $user, $version) : null;
 			if ($folder === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Folder not found']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Folder not found');
 			}
 		}
 
@@ -121,14 +103,12 @@ class PlansController extends BaseV1Controller
 			$parentUuid = $this->toUuid($body['parent']);
 			$parent = $parentUuid !== null ? $this->planRepository->getByUuidAndUserAndVersion($parentUuid, $user, $version) : null;
 			if ($parent === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Parent plan not found']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Parent plan not found');
 			}
 		}
 
 		if ($this->planRepository->countByUser($user) >= $this->quotas->plans) {
-			return $response->withStatus(IResponse::S403_Forbidden)
-				->writeJsonBody(['error' => 'You have reached the limit of ' . $this->quotas->plans . ' plans. Delete some plans to make room.']);
+			return $this->error($response, IResponse::S403_Forbidden, 'You have reached the limit of ' . $this->quotas->plans . ' plans. Delete some plans to make room.');
 		}
 
 		$plan = new Plan();
@@ -147,8 +127,7 @@ class PlansController extends BaseV1Controller
 		try {
 			$this->planRepository->save($plan);
 		} catch (UniqueConstraintViolationException) {
-			return $response->withStatus(IResponse::S409_Conflict)
-				->writeJsonBody(['error' => 'A plan with this id already exists']);
+			return $this->error($response, IResponse::S409_Conflict, 'A plan with this id already exists');
 		}
 
 		return $response->withStatus(IResponse::S201_Created)
@@ -157,28 +136,13 @@ class PlansController extends BaseV1Controller
 
 	#[Path('/{version}/plans/{uuid}')]
 	#[Method('GET')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function get(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$plan = $this->planRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($plan === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Plan not found']);
+		$plan = $this->resolvePlan($request, $response);
+		if ($plan instanceof ApiResponse) {
+			return $plan;
 		}
 
 		return $response->writeJsonBody(PlanResponse::fromEntity($plan)->toArray());
@@ -186,59 +150,40 @@ class PlansController extends BaseV1Controller
 
 	#[Path('/{version}/plans/{uuid}')]
 	#[Method('PUT')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function update(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$plan = $this->planRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($plan === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Plan not found']);
+		$plan = $this->resolvePlan($request, $response);
+		if ($plan instanceof ApiResponse) {
+			return $plan;
 		}
 
 		$body = $this->parseBody($request);
 
 		if (!isset($body['revision'])) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field revision is required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field revision is required');
 		}
 
-		$clientRevision = (int) $body['revision'];
-		if ($clientRevision !== $plan->revision) {
-			return $response->withStatus(IResponse::S409_Conflict)
-				->writeJsonBody([
-					'error' => 'Conflict',
-					'message' => 'Plan was modified by another session. Reload the plan before saving.',
-					'currentRevision' => $plan->revision,
-				]);
+		if ((int) $body['revision'] !== $plan->revision) {
+			return $this->revisionConflict($response, 'Plan was modified by another session. Reload the plan before saving.', $plan->revision);
 		}
 
 		if (isset($body['version'])) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Plan version cannot be changed']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Plan version cannot be changed');
+		}
+
+		$invalid = $this->nonScalarField($response, $body, 'data');
+		if ($invalid !== null) {
+			return $invalid;
 		}
 
 		if (isset($body['name'])) {
-			$nameError = $this->nameError($body['name'], 'name');
-			if ($nameError !== null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => $nameError]);
+			$name = $this->validName($response, $body['name']);
+			if ($name instanceof ApiResponse) {
+				return $name;
 			}
-			$plan->name = trim($body['name']);
+			$plan->name = $name;
 		}
 
 		if (isset($body['data'])) {
@@ -258,28 +203,13 @@ class PlansController extends BaseV1Controller
 
 	#[Path('/{version}/plans/{uuid}/move')]
 	#[Method('POST')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function move(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$plan = $this->planRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($plan === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Plan not found']);
+		$plan = $this->resolvePlan($request, $response);
+		if ($plan instanceof ApiResponse) {
+			return $plan;
 		}
 
 		$body = $this->parseBody($request);
@@ -287,38 +217,32 @@ class PlansController extends BaseV1Controller
 		$hasParent = array_key_exists('parent', $body);
 
 		if ($hasFolder && $hasParent) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Provide either folder or parent, not both']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Provide either folder or parent, not both');
 		}
 
 		if (!$hasFolder && !$hasParent) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Provide either folder (use null for root) or parent']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Provide either folder (use null for root) or parent');
 		}
 
 		if ($hasParent) {
 			if ($body['parent'] === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field parent must not be null (use folder: null to move to root)']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Field parent must not be null (use folder: null to move to root)');
 			}
 			$parentUuid = $this->toUuid($body['parent']);
-			$parent = $parentUuid !== null ? $this->planRepository->getByUuidAndUserAndVersion($parentUuid, $user, $version) : null;
+			$parent = $parentUuid !== null ? $this->planRepository->getByUuidAndUserAndVersion($parentUuid, $plan->user, $plan->version) : null;
 			if ($parent === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Parent plan not found']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Parent plan not found');
 			}
 			if ($parent->id === $plan->id || $this->wouldCreateCycle($plan, $parent)) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Plan cannot be moved into its own subtree']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Plan cannot be moved into its own subtree');
 			}
 			$plan->parent = $parent;
 			$plan->folder = null;
 		} elseif ($body['folder'] !== null) {
 			$folderUuid = $this->toUuid($body['folder']);
-			$folder = $folderUuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($folderUuid, $user, $version) : null;
+			$folder = $folderUuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($folderUuid, $plan->user, $plan->version) : null;
 			if ($folder === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Folder not found']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Folder not found');
 			}
 			$plan->folder = $folder;
 			$plan->parent = null;
@@ -333,42 +257,15 @@ class PlansController extends BaseV1Controller
 		return $response->writeJsonBody(PlanResponse::fromEntity($plan)->toArray());
 	}
 
-	private function wouldCreateCycle(Plan $planToMove, Plan $newParent): bool
-	{
-		$current = $newParent->parent;
-		while ($current !== null) {
-			if ($current->id === $planToMove->id) {
-				return true;
-			}
-			$current = $current->parent;
-		}
-		return false;
-	}
-
 	#[Path('/{version}/plans/{uuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function delete(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$plan = $this->planRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($plan === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Plan not found']);
+		$plan = $this->resolvePlan($request, $response);
+		if ($plan instanceof ApiResponse) {
+			return $plan;
 		}
 
 		$this->planRepository->delete($plan);
@@ -376,12 +273,18 @@ class PlansController extends BaseV1Controller
 		return $response->withStatus(IResponse::S204_NoContent);
 	}
 
-	private function getVersion(ApiRequest $request): ?Version
+	private function resolvePlan(ApiRequest $request, ApiResponse $response): Plan|ApiResponse
 	{
-		// Not scoped to the user on purpose: any version is addressable by UUID.
-		return $this->versionRepository->getByUuid(
-			(string) $this->getUuidParameter($request, 'version'),
-		);
+		$resolved = $this->resolveUserAndVersion($request, $response);
+		if ($resolved instanceof ApiResponse) {
+			return $resolved;
+		}
+		[$user, $version] = $resolved;
+
+		$uuid = $this->getUuidParameter($request);
+		$plan = $uuid !== null ? $this->planRepository->getByUuidAndUserAndVersion($uuid, $user, $version) : null;
+
+		return $plan ?? $this->error($response, IResponse::S404_NotFound, 'Plan not found');
 	}
 
 	/**
@@ -425,8 +328,13 @@ class PlansController extends BaseV1Controller
 			}
 		}
 
+		$foldersByParent = [];
+		foreach ($folders as $folder) {
+			$foldersByParent[$folder->parent?->id ?? 0][] = $folder->id;
+		}
+
 		return [
-			'folders' => $this->collectChildren($folders, $nodes, null),
+			'folders' => $this->collectChildren($foldersByParent, $nodes, 0),
 			'plans' => $rootPlans,
 		];
 	}
@@ -446,19 +354,17 @@ class PlansController extends BaseV1Controller
 	}
 
 	/**
-	 * @param Folder[] $folders
+	 * @param array<int, list<int>> $foldersByParent folder ids in list order, keyed by parent id (0 = root)
 	 * @param array<int, array<string, mixed>> $nodes
-	 * @return array<int, array<string, mixed>>
+	 * @return list<array<string, mixed>>
 	 */
-	private function collectChildren(array $folders, array $nodes, ?int $parentId): array
+	private function collectChildren(array $foldersByParent, array $nodes, int $parentId): array
 	{
 		$result = [];
-		foreach ($folders as $folder) {
-			if (($folder->parent?->id ?? null) === $parentId) {
-				$node = $nodes[$folder->id];
-				$node['children'] = $this->collectChildren($folders, $nodes, $folder->id);
-				$result[] = $node;
-			}
+		foreach ($foldersByParent[$parentId] ?? [] as $folderId) {
+			$node = $nodes[$folderId];
+			$node['children'] = $this->collectChildren($foldersByParent, $nodes, $folderId);
+			$result[] = $node;
 		}
 		return $result;
 	}

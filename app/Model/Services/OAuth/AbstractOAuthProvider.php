@@ -2,15 +2,23 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services\OAuth;
 
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpClient;
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpTransportException;
 use JsonException;
 use Psr\Log\LoggerInterface;
 
 abstract class AbstractOAuthProvider implements OAuthProviderInterface
 {
 
-	private const UserAgent = 'SatisfactoryTools-API';
+	private const int Timeout = 15;
 
 	private ?LoggerInterface $logger = null;
+
+	public function __construct(
+		private readonly HttpClient $http,
+	)
+	{
+	}
 
 	public function setLogger(LoggerInterface $logger): void
 	{
@@ -71,40 +79,20 @@ abstract class AbstractOAuthProvider implements OAuthProviderInterface
 	/** @param array<string, string> $headers */
 	private function rawRequest(string $method, string $url, ?string $body, array $headers): string
 	{
-		$curlHeaders = [];
-		foreach ($headers as $name => $value) {
-			$curlHeaders[] = $name . ': ' . $value;
-		}
-
-		$ch = curl_init($url);
-		curl_setopt($ch, CURLOPT_CUSTOMREQUEST, $method);
-		curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-		curl_setopt($ch, CURLOPT_HTTPHEADER, $curlHeaders);
-		curl_setopt($ch, CURLOPT_USERAGENT, self::UserAgent);
-		curl_setopt($ch, CURLOPT_TIMEOUT, 15);
-		curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 10);
-		if ($body !== null) {
-			curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
-		}
-
-		$response = curl_exec($ch);
-		$errno = curl_errno($ch);
-		$error = curl_error($ch);
-		$status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-		// No curl_close(): CurlHandle frees itself, and the call is deprecated since PHP 8.5.
-
 		// The details go to the log only: they describe our server's network, not anything the user can act on.
-		if ($errno !== 0 || !is_string($response)) {
-			$this->logger?->warning(sprintf('Could not reach provider %s: %s', $this->getKey(), $error));
+		try {
+			$response = $this->http->send($method, $url, $body, $headers, self::Timeout);
+		} catch (HttpTransportException $e) {
+			$this->logger?->warning(sprintf('Could not reach provider %s: %s', $this->getKey(), $e->reason));
 			throw new OAuthException('Could not reach ' . ucfirst($this->getKey()) . '. Please try again later.');
 		}
 
-		if ($status >= 400) {
-			$this->logger?->warning(sprintf('Provider %s answered HTTP %d for %s: %s', $this->getKey(), $status, strtok($url, '?'), mb_substr($response, 0, 500)));
+		if ($response->status >= 400) {
+			$this->logger?->warning(sprintf('Provider %s answered HTTP %d for %s: %s', $this->getKey(), $response->status, strtok($url, '?'), mb_substr($response->body, 0, 500)));
 			throw new OAuthException(ucfirst($this->getKey()) . ' refused the sign-in. Please try again.');
 		}
 
-		return $response;
+		return $response->body;
 	}
 
 }

@@ -31,8 +31,7 @@ class ErrorsController extends BaseV1Controller
 		$body = $this->parseBody($request);
 		$message = $this->text($body['message'] ?? null, self::MessageLength);
 		if ($message === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Missing message']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Missing message');
 		}
 
 		$this->clientErrorService->record(

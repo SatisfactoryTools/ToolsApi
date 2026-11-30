@@ -2,9 +2,7 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services;
 
-use JsonException;
 use Ramsey\Uuid\UuidInterface;
-use RuntimeException;
 use stdClass;
 
 class ModDataStorage
@@ -14,7 +12,7 @@ class ModDataStorage
 	private const array KEYED_COLLECTIONS = ['items', 'recipes', 'buildings', 'schematics'];
 
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
@@ -23,22 +21,7 @@ class ModDataStorage
 	public function store(UuidInterface $modVersionUuid, array $data): string
 	{
 		$relativePath = 'data/mods/' . $modVersionUuid->toString() . '.json';
-		$absolute = $this->absolutePath($relativePath);
-
-		$dir = dirname($absolute);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create directory: %s', $dir));
-		}
-
-		try {
-			$json = json_encode($this->restoreEmptyObjects($data), JSON_THROW_ON_ERROR);
-		} catch (JsonException $e) {
-			throw new RuntimeException('Could not encode mod data', 0, $e);
-		}
-
-		if (@file_put_contents($absolute, $json) === false) { // @ intentional
-			throw new RuntimeException(sprintf('Could not write mod data file: %s', $relativePath));
-		}
+		$this->files->writeJsonAtomic($relativePath, $this->restoreEmptyObjects($data), 0);
 
 		return $relativePath;
 	}
@@ -49,7 +32,7 @@ class ModDataStorage
 			return;
 		}
 
-		$absolute = $this->absolutePath($relativePath);
+		$absolute = $this->files->path($relativePath);
 		if (is_file($absolute)) {
 			@unlink($absolute); // @ intentional
 		}
@@ -80,11 +63,6 @@ class ModDataStorage
 		}
 
 		return $file;
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
 	}
 
 }

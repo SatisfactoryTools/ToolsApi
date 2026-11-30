@@ -40,7 +40,7 @@ class PatreonTokenStore
 	{
 		$dir = dirname($this->file);
 		if (!is_dir($dir)) {
-			@mkdir($dir, 0777, true); // @ intentional, the write below reports the failure
+			@mkdir($dir, 0o700, true); // @ intentional, the write below reports the failure
 		}
 		$written = @file_put_contents($this->file, json_encode([ // @ intentional
 			'configAccessToken' => $this->configAccessToken,

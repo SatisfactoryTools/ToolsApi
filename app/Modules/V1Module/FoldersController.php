@@ -11,8 +11,6 @@ use Apitte\Core\Schema\EndpointParameter;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use greeny\SatisfactoryTools\Api\Model\Entities\Folder;
-use greeny\SatisfactoryTools\Api\Model\Entities\User;
-use greeny\SatisfactoryTools\Api\Model\Entities\Version;
 use greeny\SatisfactoryTools\Api\Model\Repositories\FolderRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\VersionRepository;
 use greeny\SatisfactoryTools\Api\Model\Services\UserQuotas;
@@ -20,57 +18,51 @@ use greeny\SatisfactoryTools\Api\Schema\Responses\FolderResponse;
 use Nette\Http\IResponse;
 
 #[Path('/versions')]
-class FoldersController extends BaseV1Controller
+class FoldersController extends VersionScopedController
 {
 
 	public function __construct(
 		private readonly FolderRepository $folderRepository,
-		private readonly VersionRepository $versionRepository,
+		VersionRepository $versionRepository,
 		private readonly UserQuotas $quotas,
 	)
 	{
+		parent::__construct($versionRepository);
 	}
 
 	#[Path('/{version}/folders')]
 	#[Method('POST')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function create(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
+		$resolved = $this->resolveUserAndVersion($request, $response);
+		if ($resolved instanceof ApiResponse) {
+			return $resolved;
 		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
+		[$user, $version] = $resolved;
 
 		$body = $this->parseBody($request);
 
-		$nameError = $this->nameError($body['name'] ?? '', 'name');
-		if ($nameError !== null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $nameError]);
+		$name = $this->validName($response, $body['name'] ?? '');
+		if ($name instanceof ApiResponse) {
+			return $name;
+		}
+
+		$invalid = $this->nonScalarField($response, $body, 'id', 'data');
+		if ($invalid !== null) {
+			return $invalid;
 		}
 
 		$id = trim((string) ($body['id'] ?? ''));
-		$name = trim((string) ($body['name'] ?? ''));
 		$data = (string) ($body['data'] ?? '{}');
 
 		if ($id === '' || $name === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Fields id and name are required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Fields id and name are required');
 		}
 
-		try {
-			$uuid = \Ramsey\Uuid\Uuid::fromString($id);
-		} catch (\InvalidArgumentException) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field id is not a valid UUID']);
+		$uuid = $this->toUuid($id);
+		if ($uuid === null) {
+			return $this->error($response, IResponse::S400_BadRequest, 'Field id is not a valid UUID');
 		}
 
 		$parent = null;
@@ -78,14 +70,12 @@ class FoldersController extends BaseV1Controller
 			$parentUuid = $this->toUuid($body['parent']);
 			$parent = $parentUuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($parentUuid, $user, $version) : null;
 			if ($parent === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Parent folder not found']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Parent folder not found');
 			}
 		}
 
 		if ($this->folderRepository->countByUser($user) >= $this->quotas->folders) {
-			return $response->withStatus(IResponse::S403_Forbidden)
-				->writeJsonBody(['error' => 'You have reached the limit of ' . $this->quotas->folders . ' folders. Delete some folders to make room.']);
+			return $this->error($response, IResponse::S403_Forbidden, 'You have reached the limit of ' . $this->quotas->folders . ' folders. Delete some folders to make room.');
 		}
 
 		$folder = new Folder();
@@ -100,8 +90,7 @@ class FoldersController extends BaseV1Controller
 		try {
 			$this->folderRepository->save($folder);
 		} catch (UniqueConstraintViolationException) {
-			return $response->withStatus(IResponse::S409_Conflict)
-				->writeJsonBody(['error' => 'A folder with this id already exists']);
+			return $this->error($response, IResponse::S409_Conflict, 'A folder with this id already exists');
 		}
 
 		return $response->withStatus(IResponse::S201_Created)
@@ -110,57 +99,34 @@ class FoldersController extends BaseV1Controller
 
 	#[Path('/{version}/folders/{uuid}')]
 	#[Method('PUT')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function update(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$folder = $this->folderRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($folder === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Folder not found']);
+		$folder = $this->resolveFolder($request, $response);
+		if ($folder instanceof ApiResponse) {
+			return $folder;
 		}
 
 		$body = $this->parseBody($request);
 
 		if (!isset($body['revision'])) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field revision is required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field revision is required');
 		}
 
-		$clientRevision = (int) $body['revision'];
-		if ($clientRevision !== $folder->revision) {
-			return $response->withStatus(IResponse::S409_Conflict)
-				->writeJsonBody([
-					'error' => 'Conflict',
-					'message' => 'Folder was modified by another session. Reload the folder before saving.',
-					'currentRevision' => $folder->revision,
-				]);
+		if ((int) $body['revision'] !== $folder->revision) {
+			return $this->revisionConflict($response, 'Folder was modified by another session. Reload the folder before saving.', $folder->revision);
+		}
+
+		$invalid = $this->nonScalarField($response, $body, 'data');
+		if ($invalid !== null) {
+			return $invalid;
 		}
 
 		if (isset($body['name'])) {
-			$nameError = $this->nameError($body['name'], 'name');
-			if ($nameError !== null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => $nameError]);
-			}
-			$name = trim($body['name']);
-			if ($name === '') {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field name must not be empty']);
+			$name = $this->validName($response, $body['name'], 'Field name must not be empty');
+			if ($name instanceof ApiResponse) {
+				return $name;
 			}
 			$folder->name = $name;
 		}
@@ -177,48 +143,28 @@ class FoldersController extends BaseV1Controller
 
 	#[Path('/{version}/folders/{uuid}/move')]
 	#[Method('POST')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function move(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$folder = $this->folderRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($folder === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Folder not found']);
+		$folder = $this->resolveFolder($request, $response);
+		if ($folder instanceof ApiResponse) {
+			return $folder;
 		}
 
 		$body = $this->parseBody($request);
-		$parentId = array_key_exists('parent', $body) ? $body['parent'] : false;
-
-		if ($parentId === false) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field parent is required (use null for root)']);
+		if (!array_key_exists('parent', $body)) {
+			return $this->error($response, IResponse::S400_BadRequest, 'Field parent is required (use null for root)');
 		}
 
-		if ($parentId !== null) {
-			$parentUuid = $this->toUuid($parentId);
-			$parent = $parentUuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($parentUuid, $user, $version) : null;
+		if ($body['parent'] !== null) {
+			$parentUuid = $this->toUuid($body['parent']);
+			$parent = $parentUuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($parentUuid, $folder->user, $folder->version) : null;
 			if ($parent === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Parent folder not found']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Parent folder not found');
 			}
 			if ($parent->id === $folder->id || $this->wouldCreateCycle($folder, $parent)) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Cannot move a folder into itself or one of its descendants']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Cannot move a folder into itself or one of its descendants');
 			}
 			$folder->parent = $parent;
 		} else {
@@ -232,28 +178,13 @@ class FoldersController extends BaseV1Controller
 
 	#[Path('/{version}/folders/{uuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'version', type: 'uuid', in: EndpointParameter::IN_PATH)]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'version', type: 'string', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function delete(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		if ($user === null) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Unauthorized']);
-		}
-
-		$version = $this->getVersion($request);
-		if ($version === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Version not found']);
-		}
-
-		$folder = $this->folderRepository->getByUuidAndUserAndVersion($this->getUuidParameter($request), $user, $version);
-
-		if ($folder === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Folder not found']);
+		$folder = $this->resolveFolder($request, $response);
+		if ($folder instanceof ApiResponse) {
+			return $folder;
 		}
 
 		$this->folderRepository->delete($folder);
@@ -261,24 +192,18 @@ class FoldersController extends BaseV1Controller
 		return $response->withStatus(IResponse::S204_NoContent);
 	}
 
-	private function getVersion(ApiRequest $request): ?Version
+	private function resolveFolder(ApiRequest $request, ApiResponse $response): Folder|ApiResponse
 	{
-		// Not scoped to the user on purpose: any version is addressable by UUID.
-		return $this->versionRepository->getByUuid(
-			(string) $this->getUuidParameter($request, 'version'),
-		);
-	}
-
-	private function wouldCreateCycle(Folder $folderToMove, Folder $newParent): bool
-	{
-		$current = $newParent->parent;
-		while ($current !== null) {
-			if ($current->id === $folderToMove->id) {
-				return true;
-			}
-			$current = $current->parent;
+		$resolved = $this->resolveUserAndVersion($request, $response);
+		if ($resolved instanceof ApiResponse) {
+			return $resolved;
 		}
-		return false;
+		[$user, $version] = $resolved;
+
+		$uuid = $this->getUuidParameter($request);
+		$folder = $uuid !== null ? $this->folderRepository->getByUuidAndUserAndVersion($uuid, $user, $version) : null;
+
+		return $folder ?? $this->error($response, IResponse::S404_NotFound, 'Folder not found');
 	}
 
 }

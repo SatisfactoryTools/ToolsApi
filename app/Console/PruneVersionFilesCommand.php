@@ -2,6 +2,7 @@
 
 namespace greeny\SatisfactoryTools\Api\Console;
 
+use greeny\SatisfactoryTools\Api\Model\Services\WwwFiles;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -18,7 +19,7 @@ class PruneVersionFilesCommand extends Command
 	private const int TMP_MAX_AGE = 3600;
 
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 		parent::__construct();
@@ -41,7 +42,7 @@ class PruneVersionFilesCommand extends Command
 		}
 
 		$dryRun = (bool) $input->getOption('dry-run');
-		$dir = rtrim($this->wwwDir, '/') . '/' . self::CUSTOM_DIR;
+		$dir = $this->files->path(self::CUSTOM_DIR);
 		$now = time();
 
 		$deleted = 0;

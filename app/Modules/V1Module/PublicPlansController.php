@@ -26,8 +26,7 @@ class PublicPlansController extends BaseV1Controller
 	{
 		$plan = $this->planLinkService->present((string) $request->getParameter('uuid'));
 		if ($plan === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Plan not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Plan not found');
 		}
 
 		return $response->writeJsonBody($plan);

@@ -33,36 +33,35 @@ class AuthController extends BaseV1Controller
 	public function register(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'login', 'email', 'password');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 
 		$login = trim((string) ($body['login'] ?? ''));
 		$email = trim((string) ($body['email'] ?? ''));
 		$password = (string) ($body['password'] ?? '');
 
 		if ($login === '' || $email === '' || $password === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Fields login, email and password are required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Fields login, email and password are required');
 		}
 
 		if (mb_strlen($login) > self::LOGIN_MAX_LENGTH) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Login may be at most ' . self::LOGIN_MAX_LENGTH . ' characters long']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Login may be at most ' . self::LOGIN_MAX_LENGTH . ' characters long');
 		}
 
 		if (mb_strlen($email) > self::EMAIL_MAX_LENGTH || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Invalid email address']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Invalid email address');
 		}
 
 		if (strlen($password) < 8) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Password must be at least 8 characters']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Password must be at least 8 characters');
 		}
 
 		try {
 			$this->authService->register($login, $email, $password);
 		} catch (AuthException $e) {
-			return $response->withStatus(IResponse::S409_Conflict)
-				->writeJsonBody(['error' => $e->getMessage()]);
+			return $this->error($response, IResponse::S409_Conflict, $e->getMessage());
 		}
 
 		return $response->withStatus(IResponse::S201_Created)
@@ -74,25 +73,25 @@ class AuthController extends BaseV1Controller
 	public function login(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'login', 'password');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 
 		$login = trim((string) ($body['login'] ?? ''));
 		$password = (string) ($body['password'] ?? '');
 
 		if ($login === '' || $password === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Fields login and password are required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Fields login and password are required');
 		}
 
 		try {
 			$this->rateLimiter->hit('login', ClientIp::of($request) . '|' . mb_strtolower($login));
 			$tokens = $this->authService->login($login, $password);
 		} catch (RateLimitExceeded $e) {
-			return $response->withStatus(IResponse::S429_TooManyRequests)
-				->withHeader('Retry-After', (string) $e->retryAfter)
-				->writeJsonBody(['error' => $e->getMessage()]);
+			return $this->tooManyRequests($response, $e);
 		} catch (AuthException) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Invalid credentials']);
+			return $this->error($response, IResponse::S401_Unauthorized, 'Invalid credentials');
 		}
 
 		return $response->writeJsonBody(TokenResponse::fromTokens($tokens)->toArray());
@@ -103,19 +102,21 @@ class AuthController extends BaseV1Controller
 	public function refresh(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'refreshToken');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 
 		$refreshToken = trim((string) ($body['refreshToken'] ?? ''));
 
 		if ($refreshToken === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field refreshToken is required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field refreshToken is required');
 		}
 
 		try {
 			$tokens = $this->authService->refreshTokens($refreshToken);
 		} catch (AuthException) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Invalid or expired refresh token']);
+			return $this->error($response, IResponse::S401_Unauthorized, 'Invalid or expired refresh token');
 		}
 
 		return $response->writeJsonBody(TokenResponse::fromTokens($tokens)->toArray());
@@ -126,6 +127,10 @@ class AuthController extends BaseV1Controller
 	public function logout(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'refreshToken');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 
 		$refreshToken = trim((string) ($body['refreshToken'] ?? ''));
 
@@ -141,12 +146,15 @@ class AuthController extends BaseV1Controller
 	public function forgotPassword(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'email');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 
 		$email = trim((string) ($body['email'] ?? ''));
 
 		if ($email === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field email is required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field email is required');
 		}
 
 		// Always return 200 to prevent email enumeration
@@ -160,25 +168,26 @@ class AuthController extends BaseV1Controller
 	public function resetPassword(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'token', 'password');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 
 		$token = trim((string) ($body['token'] ?? ''));
 		$password = (string) ($body['password'] ?? '');
 
 		if ($token === '' || $password === '') {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Fields token and password are required']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Fields token and password are required');
 		}
 
 		if (strlen($password) < 8) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Password must be at least 8 characters']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Password must be at least 8 characters');
 		}
 
 		try {
 			$this->authService->resetPassword($token, $password);
 		} catch (AuthException) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Invalid or expired password reset token']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Invalid or expired password reset token');
 		}
 
 		return $response->writeJsonBody(['message' => 'Password updated successfully']);

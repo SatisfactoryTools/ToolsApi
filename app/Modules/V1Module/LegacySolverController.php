@@ -31,20 +31,17 @@ class LegacySolverController extends BaseV1Controller
 	{
 		$body = $this->decodeObject((string) $request->getBody());
 		if ($body === null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Request body must be a JSON object']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Request body must be a JSON object');
 		}
 
 		$gameVersion = $body['gameVersion'] ?? null;
 		if (!is_string($gameVersion) || !$this->gameDataLoader->hasGameVersion($gameVersion)) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field gameVersion must be one of: ' . implode(', ', LegacyGameDataLoader::GAME_VERSIONS)]);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field gameVersion must be one of: ' . implode(', ', LegacyGameDataLoader::GAME_VERSIONS));
 		}
 
 		$productionRequest = $body['request'] ?? [];
 		if (!is_array($productionRequest)) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field request must be an object']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field request must be an object');
 		}
 
 		try {
@@ -54,8 +51,9 @@ class LegacySolverController extends BaseV1Controller
 				$this->logger->warning('Legacy solver failed: ' . $e->getMessage(), ['exception' => $e]);
 			}
 
-			return $response->withStatus($e->isTimeout() ? IResponse::S504_GatewayTimeout : IResponse::S500_InternalServerError)
-				->writeJsonBody(['error' => $e->isTimeout() ? 'The calculation took too long' : 'The calculation failed']);
+			return $e->isTimeout()
+				? $this->error($response, IResponse::S504_GatewayTimeout, 'The calculation took too long')
+				: $this->error($response, IResponse::S500_InternalServerError, 'The calculation failed');
 		}
 
 		// (object) so an empty result is {} and not [], which is what the client expects.

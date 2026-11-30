@@ -3,8 +3,8 @@
 namespace greeny\SatisfactoryTools\Api\Model\Services\Errors;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\ClientError;
-use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterHttpClient;
-use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterSyncException;
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpClient;
+use greeny\SatisfactoryTools\Api\Model\Services\Http\HttpTransportException;
 use Psr\Log\LoggerInterface;
 
 /** Posts with the supporter bot, which needs View Channel + Send Messages in the error channel. */
@@ -15,8 +15,10 @@ class DiscordErrorNotifier
 
 	private const int MessageLimit = 2000;
 
+	private const int Timeout = 30;
+
 	public function __construct(
-		private readonly SupporterHttpClient $http,
+		private readonly HttpClient $http,
 		private readonly LoggerInterface $logger,
 		private readonly string $botToken,
 		private readonly string $channelId,
@@ -37,7 +39,7 @@ class DiscordErrorNotifier
 		}
 
 		try {
-			$response = $this->http->request(
+			$response = $this->http->send(
 				'POST',
 				sprintf('%s/channels/%s/messages', self::ApiUrl, rawurlencode($this->channelId)),
 				json_encode([
@@ -46,18 +48,20 @@ class DiscordErrorNotifier
 					'allowed_mentions' => ['parse' => []],
 				], JSON_THROW_ON_ERROR),
 				[
+					'Accept' => 'application/json',
 					'Authorization' => 'Bot ' . $this->botToken,
 					'Content-Type' => 'application/json',
 				],
+				self::Timeout,
 			);
-		} catch (SupporterSyncException $e) {
+		} catch (HttpTransportException $e) {
 			$this->logger->warning('Could not post an error to Discord: ' . $e->getMessage());
 
 			return false;
 		}
 
-		if ($response['status'] !== 200) {
-			$this->logger->warning(sprintf('Discord refused an error notice: HTTP %d %s', $response['status'], (string) ($response['body']['message'] ?? '')));
+		if ($response->status !== 200) {
+			$this->logger->warning(sprintf('Discord refused an error notice: HTTP %d %s', $response->status, (string) ($response->json()['message'] ?? '')));
 
 			return false;
 		}

@@ -82,7 +82,7 @@ class ModsImportCommand extends Command
 
 		$dependencies = [];
 		foreach ((array) $input->getOption('depends-on') as $dependencyId) {
-			$dependency = Uuid::isValid((string) $dependencyId) ? $this->modVersionRepository->getByUuid((string) $dependencyId) : null;
+			$dependency = Uuid::isValid((string) $dependencyId) ? $this->modVersionRepository->getByUuid(Uuid::fromString((string) $dependencyId)) : null;
 			if ($dependency === null) {
 				$io->error('Mod version not found: ' . $dependencyId);
 				return Command::FAILURE;

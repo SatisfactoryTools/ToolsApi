@@ -65,11 +65,7 @@ class ShareService
 	/** @return array<string, mixed>|null */
 	public function present(string $shareUuid): ?array
 	{
-		if (!Uuid::isValid($shareUuid)) {
-			return null;
-		}
-
-		$share = $this->shareRepository->getByUuid($shareUuid);
+		$share = $this->findShare($shareUuid);
 		if ($share === null) {
 			return null;
 		}
@@ -150,7 +146,7 @@ class ShareService
 
 	public function recordVisit(User $user, string $shareUuid): bool
 	{
-		$share = Uuid::isValid($shareUuid) ? $this->shareRepository->getByUuid($shareUuid) : null;
+		$share = $this->findShare($shareUuid);
 		if ($share === null) {
 			return false;
 		}
@@ -162,7 +158,7 @@ class ShareService
 
 	public function forgetVisit(User $user, string $shareUuid): void
 	{
-		$share = Uuid::isValid($shareUuid) ? $this->shareRepository->getByUuid($shareUuid) : null;
+		$share = $this->findShare($shareUuid);
 		if ($share === null) {
 			return;
 		}
@@ -171,6 +167,11 @@ class ShareService
 		if ($visit !== null) {
 			$this->sharedVisitRepository->delete($visit);
 		}
+	}
+
+	private function findShare(string $uuid): ?Share
+	{
+		return Uuid::isValid($uuid) ? $this->shareRepository->getByUuid($uuid) : null;
 	}
 
 	/** @param array<string, mixed> $root */

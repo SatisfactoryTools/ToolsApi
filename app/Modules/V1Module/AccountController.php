@@ -6,8 +6,8 @@ use Apitte\Core\Annotation\Controller\Method;
 use Apitte\Core\Annotation\Controller\Path;
 use Apitte\Core\Http\ApiRequest;
 use Apitte\Core\Http\ApiResponse;
-use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use DateTimeImmutable;
+use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Repositories\OAuthIdentityRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\SupporterRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\UserRepository;
@@ -39,8 +39,7 @@ class AccountController extends BaseV1Controller
 	#[Method('GET')]
 	public function get(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
@@ -52,8 +51,7 @@ class AccountController extends BaseV1Controller
 	#[Method('PUT')]
 	public function update(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
@@ -61,14 +59,12 @@ class AccountController extends BaseV1Controller
 		$body = $this->parseBody($request);
 
 		if (!array_key_exists('displayName', $body)) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field displayName is required (use null to clear it)']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field displayName is required (use null to clear it)');
 		}
 
 		$raw = $body['displayName'];
 		if ($raw !== null && !is_string($raw)) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Field displayName must be a string or null']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Field displayName must be a string or null');
 		}
 
 		$displayName = null;
@@ -77,10 +73,7 @@ class AccountController extends BaseV1Controller
 			if ($displayName === '') {
 				$displayName = null;
 			} elseif (mb_strlen($displayName) < self::DISPLAY_NAME_MIN_LENGTH || mb_strlen($displayName) > self::DISPLAY_NAME_MAX_LENGTH) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody([
-						'error' => 'Field displayName must be between ' . self::DISPLAY_NAME_MIN_LENGTH . ' and ' . self::DISPLAY_NAME_MAX_LENGTH . ' characters long',
-					]);
+				return $this->error($response, IResponse::S400_BadRequest, 'Field displayName must be between ' . self::DISPLAY_NAME_MIN_LENGTH . ' and ' . self::DISPLAY_NAME_MAX_LENGTH . ' characters long');
 			}
 		}
 
@@ -97,24 +90,21 @@ class AccountController extends BaseV1Controller
 	#[Method('PUT')]
 	public function updateSupporter(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
 
 		$supporter = $this->supporterRepository->getByUser($user);
 		if ($supporter === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'This account is not marked as a supporter']);
+			return $this->error($response, IResponse::S404_NotFound, 'This account is not marked as a supporter');
 		}
 
 		$body = $this->parseBody($request);
 
 		foreach (self::SUPPORTER_FLAGS as $flag) {
 			if (array_key_exists($flag, $body) && !is_bool($body[$flag])) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field ' . $flag . ' must be a boolean']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Field ' . $flag . ' must be a boolean');
 			}
 		}
 
@@ -122,15 +112,13 @@ class AccountController extends BaseV1Controller
 		if (array_key_exists('listName', $body)) {
 			$listName = $body['listName'] === null ? null : $this->supporterService->normalizeListName($body['listName']);
 			if ($body['listName'] !== null && $listName === null) {
-				return $response->withStatus(IResponse::S400_BadRequest)
-					->writeJsonBody(['error' => 'Field listName must be 1 to ' . SupporterService::LIST_NAME_MAX_LENGTH . ' characters long']);
+				return $this->error($response, IResponse::S400_BadRequest, 'Field listName must be 1 to ' . SupporterService::LIST_NAME_MAX_LENGTH . ' characters long');
 			}
 		}
 
 		$listed = is_bool($body['listed'] ?? null) ? $body['listed'] : $supporter->listed;
 		if ($listed && $listName === null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'A name is needed to appear on the supporters list']);
+			return $this->error($response, IResponse::S400_BadRequest, 'A name is needed to appear on the supporters list');
 		}
 
 		$supporter->listName = $listName;
@@ -154,12 +142,6 @@ class AccountController extends BaseV1Controller
 			$this->identityRepository->findAllForUser($user),
 			$this->supporterRepository->getByUser($user),
 		)->toArray();
-	}
-
-	private function unauthorized(ApiResponse $response): ApiResponse
-	{
-		return $response->withStatus(IResponse::S401_Unauthorized)
-			->writeJsonBody(['error' => 'Unauthorized']);
 	}
 
 }

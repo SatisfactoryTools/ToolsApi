@@ -15,10 +15,11 @@ class JsonResponses
 			->withHeader('Retry-After', (string) $exceeded->retryAfter);
 	}
 
-	public static function error(ResponseInterface $response, int $status, string $message): ResponseInterface
+	/** @param array<string, mixed> $extra */
+	public static function error(ResponseInterface $response, int $status, string $message, array $extra = []): ResponseInterface
 	{
 		$body = $response->getBody();
-		$body->write(json_encode(['error' => $message, 'code' => $status], JSON_THROW_ON_ERROR));
+		$body->write(json_encode(['error' => $message, 'code' => $status] + $extra, JSON_THROW_ON_ERROR));
 
 		return $response
 			->withStatus($status)

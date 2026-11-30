@@ -2,7 +2,7 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services;
 
-use JsonException;
+use greeny\SatisfactoryTools\Api\Model\Entities\Version;
 use RuntimeException;
 
 /** Reads and atomically rewrites official version data files (paths relative to the www dir). */
@@ -13,55 +13,52 @@ class VersionDataFile
 	public const array WORLD_REFERENCE_KEYS = ['map', 'mapPhoto', 'worldSource', 'collectibles', 'worldNodes'];
 
 	/** Matches the extractor's formatting. */
-	private const int JSON_FLAGS = JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+	private const int JSON_FLAGS = JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
 
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
 
-	/** @return array<string, mixed> */
+	/**
+	 * @return array<string, mixed>
+	 * @throws RuntimeException
+	 */
 	public function read(string $relativePath): array
 	{
-		$absolute = $this->absolutePath($relativePath);
-		$contents = @file_get_contents($absolute); // @ intentional
-		if ($contents === false) {
-			throw new RuntimeException(sprintf('Could not read data file: %s', $absolute));
-		}
-
-		try {
-			$data = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException $e) {
-			throw new RuntimeException(sprintf('Data file is not valid JSON: %s', $absolute), 0, $e);
-		}
-		if (!is_array($data)) {
-			throw new RuntimeException(sprintf('Data file is not a JSON object: %s', $absolute));
-		}
-
-		return $data;
+		return $this->files->readJson($relativePath);
 	}
 
-	/** @param array<string, mixed> $data */
+	/**
+	 * @param array<string, mixed> $data
+	 * @throws RuntimeException
+	 */
 	public function write(string $relativePath, array $data): void
 	{
-		$absolute = $this->absolutePath($relativePath);
-		try {
-			$json = json_encode($data, self::JSON_FLAGS);
-		} catch (JsonException $e) {
-			throw new RuntimeException(sprintf('Could not encode data file: %s', $absolute), 0, $e);
-		}
-
-		$tmp = $absolute . '.tmp';
-		if (@file_put_contents($tmp, $json) === false || !@rename($tmp, $absolute)) { // @ intentional
-			@unlink($tmp); // @ intentional
-			throw new RuntimeException(sprintf('Could not write data file: %s', $absolute));
-		}
+		$this->files->writeJsonAtomic($relativePath, $data, self::JSON_FLAGS);
 	}
 
-	public function absolutePath(string $relativePath): string
+	/**
+	 * Merges $stamp into the metadata of every data file of the version (its current one and all its builds).
+	 * @param array<string, mixed> $stamp
+	 * @param (callable(string): void)|null $written called with each path once it is written
+	 * @throws RuntimeException
+	 */
+	public function mergeMetadata(Version $version, array $stamp, ?callable $written = null): void
 	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
+		$paths = [$version->dataPath];
+		foreach ($version->builds as $build) {
+			$paths[] = $build->dataPath;
+		}
+		foreach (array_unique($paths) as $path) {
+			$data = $this->read($path);
+			$data['metadata'] = array_replace(is_array($data['metadata'] ?? null) ? $data['metadata'] : [], $stamp);
+			$this->write($path, $data);
+			if ($written !== null) {
+				$written($path);
+			}
+		}
 	}
 
 }

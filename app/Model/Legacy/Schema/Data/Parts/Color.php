@@ -10,9 +10,4 @@ class Color
 	public int $b = 0;
 	public int $a = 0;
 
-	public function toHex(): string
-	{
-		return sprintf('#%02x%02x%02x', $this->r, $this->g, $this->b);
-	}
-
 }

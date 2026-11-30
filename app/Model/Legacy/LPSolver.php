@@ -2,12 +2,16 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Legacy;
 
+use greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessException;
+use greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessRunner;
+use greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessTimeoutException;
 use Nette\Utils\Strings;
 
 class LPSolver
 {
 
 	public function __construct(
+		private readonly ProcessRunner $processRunner,
 		private readonly string $lpSolveBin = '/usr/bin/lp_solve',
 		private readonly int $timeout = 30,
 	)
@@ -17,101 +21,23 @@ class LPSolver
 	/** @return array{variables: array<string, string>, recipes: array<string, string>}|null */
 	public function call(string $request): ?array
 	{
-		$pipeDesc = [
-			['pipe', 'r'],
-			['pipe', 'w'],
-			['pipe', 'w'],
-		];
-
-		$process = @proc_open([$this->lpSolveBin, '-s3', '-S3'], $pipeDesc, $pipes); // @ intentional
-
-		if (!is_resource($process)) {
+		try {
+			$result = $this->processRunner->run([$this->lpSolveBin, '-s3', '-S3'], $request, $this->timeout);
+		} catch (ProcessTimeoutException) {
+			throw new LegacySolverException('lp_solve timed out after ' . $this->timeout . 's', timeout: true);
+		} catch (ProcessException) {
 			throw new LegacySolverException('lp_solve not found');
 		}
 
-		fwrite($pipes[0], $request);
-		fclose($pipes[0]);
-
-		[$result, $error] = $this->read($process, $pipes);
-
-		if ($error) {
-			throw new LegacySolverException($error);
+		if ($result->stderr) {
+			throw new LegacySolverException($result->stderr);
 		}
-		return $this->parseResult($result);
-	}
-
-	/**
-	 * Both pipes are read together so a full pipe buffer cannot deadlock lp_solve.
-	 *
-	 * @param resource $process
-	 * @param array<int, resource> $pipes
-	 * @return array{string, string}
-	 */
-	private function read($process, array $pipes): array
-	{
-		stream_set_blocking($pipes[1], false);
-		stream_set_blocking($pipes[2], false);
-
-		$stdout = '';
-		$stderr = '';
-		$deadline = microtime(true) + $this->timeout;
-
-		while (true) {
-			$status = proc_get_status($process);
-
-			$read = [$pipes[1], $pipes[2]];
-			$write = null;
-			$except = null;
-			if (@stream_select($read, $write, $except, 0, 200_000) > 0) { // @ intentional
-				foreach ($read as $stream) {
-					$chunk = fread($stream, 8192);
-					if ($chunk === false || $chunk === '') {
-						continue;
-					}
-					if ($stream === $pipes[1]) {
-						$stdout .= $chunk;
-					} else {
-						$stderr .= $chunk;
-					}
-				}
-			}
-
-			if (!$status['running']) {
-				break;
-			}
-
-			if (microtime(true) >= $deadline) {
-				proc_terminate($process, 9);
-				fclose($pipes[1]);
-				fclose($pipes[2]);
-				proc_close($process);
-				throw new LegacySolverException('lp_solve timed out after ' . $this->timeout . 's', timeout: true);
-			}
-		}
-
-		foreach ([1, 2] as $i) {
-			while (($chunk = fread($pipes[$i], 8192)) !== false && $chunk !== '') {
-				if ($i === 1) {
-					$stdout .= $chunk;
-				} else {
-					$stderr .= $chunk;
-				}
-			}
-			fclose($pipes[$i]);
-		}
-		proc_close($process);
-
-		return [$stdout, $stderr];
+		return $this->parseResult($result->stdout);
 	}
 
 	/** @return array{variables: array<string, string>, recipes: array<string, string>}|null */
 	private function parseResult(string $result): ?array
 	{
-		$pos = strpos($result, 'Actual values of the variables:');
-		if ($pos === null) {
-			return null;
-		}
-
 		$parts = explode('Actual values of the constraints:', $result, 2);
 		if (count($parts) !== 2) {
 			return null;

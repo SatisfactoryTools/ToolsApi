@@ -8,7 +8,6 @@ use Apitte\Core\Annotation\Controller\RequestParameter;
 use Apitte\Core\Http\ApiRequest;
 use Apitte\Core\Http\ApiResponse;
 use Apitte\Core\Schema\EndpointParameter;
-use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Services\AuthException;
 use greeny\SatisfactoryTools\Api\Model\Services\OAuth\OAuthConfirmationRequired;
 use greeny\SatisfactoryTools\Api\Model\Services\OAuth\OAuthService;
@@ -39,11 +38,10 @@ class OAuthController extends BaseV1Controller
 	{
 		$provider = (string) $request->getParameter('provider');
 		if (!$this->oauthService->hasProvider($provider)) {
-			return $this->notFound($response);
+			return $this->unknownProvider($response);
 		}
 
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 
 		$body = $this->parseBody($request);
 		$desktop = ($body['desktop'] ?? false) === true;
@@ -51,8 +49,7 @@ class OAuthController extends BaseV1Controller
 		try {
 			$result = $this->oauthService->start($provider, $user, $desktop);
 		} catch (AuthException $e) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $e->getMessage()]);
+			return $this->error($response, IResponse::S400_BadRequest, $e->getMessage());
 		}
 
 		return $response->writeJsonBody($result);
@@ -65,11 +62,10 @@ class OAuthController extends BaseV1Controller
 	{
 		$provider = (string) $request->getParameter('provider');
 		if (!$this->oauthService->hasProvider($provider)) {
-			return $this->notFound($response);
+			return $this->unknownProvider($response);
 		}
 
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 
 		$body = $this->parseBody($request);
 		$params = isset($body['params']) && is_array($body['params']) ? $body['params'] : $body;
@@ -86,8 +82,7 @@ class OAuthController extends BaseV1Controller
 			return $response->withStatus(IResponse::S409_Conflict)
 				->writeJsonBody(['confirmRequired' => true, 'provider' => $provider]);
 		} catch (AuthException $e) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $e->getMessage()]);
+			return $this->error($response, IResponse::S400_BadRequest, $e->getMessage());
 		}
 
 		$body = $result->linked
@@ -119,7 +114,7 @@ class OAuthController extends BaseV1Controller
 	{
 		$provider = (string) $request->getParameter('provider');
 		if (!$this->oauthService->hasProvider($provider)) {
-			return $this->notFound($response);
+			return $this->unknownProvider($response);
 		}
 
 		$body = $this->parseBody($request);
@@ -138,8 +133,7 @@ class OAuthController extends BaseV1Controller
 			is_string($body['pollToken'] ?? null) ? $body['pollToken'] : '',
 		);
 		if ($state === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Unknown or expired sign-in']);
+			return $this->error($response, IResponse::S404_NotFound, 'Unknown or expired sign-in');
 		}
 
 		if ($state->completedAt === null) {
@@ -148,20 +142,16 @@ class OAuthController extends BaseV1Controller
 		}
 
 		$result = $this->oauthService->consumeDesktopResult($state);
-		if (isset($result['error'])) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody($result);
-		}
 
-		return $response->writeJsonBody($result);
+		return $response->withStatus(isset($result['error']) ? IResponse::S400_BadRequest : IResponse::S200_OK)
+			->writeJsonBody($result);
 	}
 
 	#[Path('/connections')]
 	#[Method('GET')]
 	public function connections(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
@@ -177,8 +167,7 @@ class OAuthController extends BaseV1Controller
 	#[RequestParameter(name: 'provider', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function unlink(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 		if ($user === null) {
 			return $this->unauthorized($response);
 		}
@@ -188,23 +177,15 @@ class OAuthController extends BaseV1Controller
 		try {
 			$this->oauthService->unlink($user, $provider);
 		} catch (AuthException $e) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => $e->getMessage()]);
+			return $this->error($response, IResponse::S400_BadRequest, $e->getMessage());
 		}
 
 		return $response->writeJsonBody(['message' => ucfirst($provider) . ' disconnected successfully']);
 	}
 
-	private function notFound(ApiResponse $response): ApiResponse
+	private function unknownProvider(ApiResponse $response): ApiResponse
 	{
-		return $response->withStatus(IResponse::S404_NotFound)
-			->writeJsonBody(['error' => 'Unknown OAuth provider']);
-	}
-
-	private function unauthorized(ApiResponse $response): ApiResponse
-	{
-		return $response->withStatus(IResponse::S401_Unauthorized)
-			->writeJsonBody(['error' => 'Unauthorized']);
+		return $this->error($response, IResponse::S404_NotFound, 'Unknown OAuth provider');
 	}
 
 }

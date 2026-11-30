@@ -71,12 +71,7 @@ class SupporterService
 			return $existing;
 		}
 
-		$hashes = [$this->hasher->hash($user->email)];
-		foreach ($this->identityRepository->findAllForUser($user) as $identity) {
-			if ($identity->email !== null) {
-				$hashes[] = $this->hasher->hash($identity->email);
-			}
-		}
+		$hashes = array_map($this->hasher->hash(...), $this->accountEmails($user));
 		$matches = $this->emailRepository->getByHashes($hashes);
 		if ($matches === []) {
 			return null;
@@ -104,13 +99,7 @@ class SupporterService
 	public function revoke(User $user, bool $forgetEmails): bool
 	{
 		if ($forgetEmails) {
-			$addresses = [$user->email];
-			foreach ($this->identityRepository->findAllForUser($user) as $identity) {
-				if ($identity->email !== null) {
-					$addresses[] = $identity->email;
-				}
-			}
-			foreach ($addresses as $address) {
+			foreach ($this->accountEmails($user) as $address) {
 				$email = $this->emailRepository->getByHash($this->hasher->hash($address));
 				if ($email !== null) {
 					$this->emailRepository->delete($email);
@@ -241,6 +230,19 @@ class SupporterService
 		} catch (Throwable $e) {
 			$this->logger->warning('Could not hand out the Discord supporter role: ' . $e->getMessage(), ['exception' => $e]);
 		}
+	}
+
+	/** @return list<string> the account email first, then those of linked sign-in methods */
+	private function accountEmails(User $user): array
+	{
+		$emails = [$user->email];
+		foreach ($this->identityRepository->findAllForUser($user) as $identity) {
+			if ($identity->email !== null) {
+				$emails[] = $identity->email;
+			}
+		}
+
+		return $emails;
 	}
 
 }

@@ -3,6 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Model\Repositories;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\HelpCategory;
+use Ramsey\Uuid\UuidInterface;
 
 /** @extends BaseRepository<HelpCategory> */
 class HelpCategoryRepository extends BaseRepository
@@ -14,7 +15,7 @@ class HelpCategoryRepository extends BaseRepository
 		return $this->getRepository()->findBy([], ['position' => 'ASC']);
 	}
 
-	public function getByUuid(string $uuid): ?HelpCategory
+	public function getByUuid(UuidInterface $uuid): ?HelpCategory
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid]);
 	}

@@ -30,7 +30,11 @@ final class MetaText
 
 	public static function description(string $text): string
 	{
-		$text = self::collapse((string) preg_replace(self::TAG_PATTERN, ' ', $text));
+		// Repeated until nothing matches: removing "<b>" from "<a<b>>" leaves a new tag "<a >", and one pass would leave it for the next call.
+		do {
+			$text = (string) preg_replace(self::TAG_PATTERN, ' ', $text, -1, $count);
+		} while ($count > 0);
+		$text = self::collapse($text);
 		if (mb_strlen($text) <= self::DESCRIPTION_MAX_LENGTH) {
 			return $text;
 		}

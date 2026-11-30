@@ -7,48 +7,54 @@ search:
 		in: %appDir%/Model
 		classes:
 			- *Repository
-			- *Facade
 
 services:
 	- greeny\SatisfactoryTools\Api\Model\NullableTypedFieldMapper
 
 	- Tracy\Bridges\Psr\TracyToPsrLoggerAdapter
 
-	- greeny\SatisfactoryTools\Api\Model\Services\CustomVersionDataGenerator(wwwDir: %appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\WwwFiles(%wwwDir%)
 
-	- greeny\SatisfactoryTools\Api\Model\Services\WorldFileStorage(%appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\FileLock(%tempDir%/locks)
 
-	- greeny\SatisfactoryTools\Api\Model\Services\VersionDataFile(%appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\Process\ProcessRunner
 
-	- greeny\SatisfactoryTools\Api\Model\Services\CustomVersionFileService(
-		wwwDir: %appDir%/../www,
-		lockDir: %tempDir%/locks
-	)
+	- greeny\SatisfactoryTools\Api\Model\Services\Http\HttpClient
 
-	- greeny\SatisfactoryTools\Api\Model\Services\ModDataStorage(%appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\CustomVersionDataGenerator
+
+	- greeny\SatisfactoryTools\Api\Model\Services\WorldFileStorage
+
+	- greeny\SatisfactoryTools\Api\Model\Services\VersionDataFile
+
+	- greeny\SatisfactoryTools\Api\Model\Services\CustomVersionFileService
+
+	- greeny\SatisfactoryTools\Api\Model\Services\WorldSettingsValidator
+	- greeny\SatisfactoryTools\Api\Model\Services\CustomVersionCreator
+
+	- greeny\SatisfactoryTools\Api\Model\Services\ModDataStorage
 	- greeny\SatisfactoryTools\Api\Model\Services\ModDependencyOrder
-	- greeny\SatisfactoryTools\Api\Model\Services\ModCatalog(wwwDir: %appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\ModCatalog
 	- greeny\SatisfactoryTools\Api\Model\Services\ModSuggestionService
 	- greeny\SatisfactoryTools\Api\Model\Services\Ficsit\FicsitAppClient
 
-	- greeny\SatisfactoryTools\Api\Model\Services\HelpImageStorage(%appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\HelpImageStorage
 
-	- greeny\SatisfactoryTools\Api\Model\Services\HelpSnapshotService(
-		wwwDir: %appDir%/../www,
-		lockDir: %tempDir%/locks
-	)
+	- greeny\SatisfactoryTools\Api\Model\Services\HelpSnapshotService
 
 	- greeny\SatisfactoryTools\Api\Model\Services\PlanTreeBuilder
 
 	- greeny\SatisfactoryTools\Api\Model\Services\PlannerFingerprint
 
-	- greeny\SatisfactoryTools\Api\Model\Services\OfficialVersionRegistry(wwwDir: %appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\OfficialVersionRegistry
 
-	- greeny\SatisfactoryTools\Api\Model\Services\Meta\VersionMetaIndex(wwwDir: %appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\Meta\VersionMetaIndex
 
-	- greeny\SatisfactoryTools\Api\Model\Services\Meta\HelpMetaIndex(wwwDir: %appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\Meta\HelpMetaIndex
 
 	- greeny\SatisfactoryTools\Api\Model\Services\Meta\CanonicalVersion
+
+	- greeny\SatisfactoryTools\Api\Model\Services\Meta\LegacyUrlRedirect
 
 	- greeny\SatisfactoryTools\Api\Model\Services\Meta\SitemapBuilder
 
@@ -82,8 +88,7 @@ services:
 		factory: greeny\SatisfactoryTools\Api\Model\Services\WorldDataService(
 			generatorBin: %worldData.generatorBin%,
 			worldFile: %worldData.worldFile%,
-			timeout: %worldData.timeout%,
-			cacheDir: %tempDir%/cache/world-data
+			timeout: %worldData.timeout%
 		)
 
 	- greeny\SatisfactoryTools\Api\Console\PublishCommand
@@ -94,9 +99,9 @@ services:
 
 	- greeny\SatisfactoryTools\Api\Console\AttachMapPhotoCommand
 
-	- greeny\SatisfactoryTools\Api\Model\Services\MapPhoto\MapPhotoBuilder(%appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Model\Services\MapPhoto\MapPhotoBuilder
 
-	- greeny\SatisfactoryTools\Api\Console\PruneVersionFilesCommand(wwwDir: %appDir%/../www)
+	- greeny\SatisfactoryTools\Api\Console\PruneVersionFilesCommand
 
 	- greeny\SatisfactoryTools\Api\Console\ImportLegacySharesCommand
 
@@ -207,7 +212,9 @@ services:
 	- greeny\SatisfactoryTools\Api\Model\Services\UserQuotas(%quotas%)
 
 	corsMiddleware:
-		factory: greeny\SatisfactoryTools\Api\Utils\CorsMiddleware
+		factory: greeny\SatisfactoryTools\Api\Utils\CorsMiddleware(
+			allowedOrigins: greeny\SatisfactoryTools\Api\Utils\AllowedOrigins(%apiAllowedOrigins%)
+		)
 		tags:
 			middleware:
 				priority: 10

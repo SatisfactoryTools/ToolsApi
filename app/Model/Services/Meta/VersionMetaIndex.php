@@ -3,7 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Model\Services\Meta;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\Version;
-use JsonException;
+use greeny\SatisfactoryTools\Api\Model\Services\WwwFiles;
 use Nette\Caching\Cache;
 use Nette\Caching\Storage;
 
@@ -17,7 +17,7 @@ class VersionMetaIndex
 
 	public function __construct(
 		Storage $storage,
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 		$this->cache = new Cache($storage, 'meta-index');
@@ -39,12 +39,12 @@ class VersionMetaIndex
 			return $index;
 		}
 
-		$file = rtrim($this->wwwDir, '/') . '/' . ltrim($version->dataPath, '/');
+		$file = $this->files->path($version->dataPath);
 		if (!is_file($file)) {
 			return null;
 		}
 
-		$index = $this->build($file);
+		$index = $this->build($version->dataPath);
 		if ($index === null) {
 			return null;
 		}
@@ -56,19 +56,10 @@ class VersionMetaIndex
 	}
 
 	/** @return array<string, mixed>|null */
-	private function build(string $file): ?array
+	private function build(string $dataPath): ?array
 	{
-		$contents = @file_get_contents($file); // @ intentional
-		if ($contents === false) {
-			return null;
-		}
-
-		try {
-			$json = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException) {
-			return null;
-		}
-		if (!is_array($json)) {
+		$json = $this->files->tryReadJson($dataPath);
+		if ($json === null) {
 			return null;
 		}
 		$data = is_array($json['data'] ?? null) ? $json['data'] : $json;

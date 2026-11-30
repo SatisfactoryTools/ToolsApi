@@ -12,7 +12,7 @@ use Ramsey\Uuid\UuidInterface;
 class ModVersionRepository extends BaseRepository
 {
 
-	public function getByUuid(string $uuid): ?ModVersion
+	public function getByUuid(UuidInterface $uuid): ?ModVersion
 	{
 		return $this->getRepository()->findOneBy(['uuid' => $uuid]);
 	}
@@ -22,7 +22,7 @@ class ModVersionRepository extends BaseRepository
 		return $this->getRepository()->findOneBy(['uuid' => $uuid, 'mod' => $mod]);
 	}
 
-	public function getByUuidPublic(string $uuid): ?ModVersion
+	public function getByUuidPublic(UuidInterface $uuid): ?ModVersion
 	{
 		return $this->getRepository()->createQueryBuilder('mv')
 			->join('mv.mod', 'm')
@@ -33,7 +33,7 @@ class ModVersionRepository extends BaseRepository
 			->getOneOrNullResult();
 	}
 
-	public function getByUuidVisibleToUser(string $uuid, User $user): ?ModVersion
+	public function getByUuidVisibleToUser(UuidInterface $uuid, User $user): ?ModVersion
 	{
 		return $this->getRepository()->createQueryBuilder('mv')
 			->join('mv.mod', 'm')

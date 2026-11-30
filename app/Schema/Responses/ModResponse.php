@@ -6,7 +6,7 @@ use greeny\SatisfactoryTools\Api\Model\Entities\Mod;
 use greeny\SatisfactoryTools\Api\Model\Entities\ModVersion;
 use greeny\SatisfactoryTools\Api\Model\Entities\User;
 
-class ModResponse
+class ModResponse extends JsonResponseBody
 {
 
 	/** @param array<int, array<string, mixed>> $versions */
@@ -36,12 +36,6 @@ class ModResponse
 				$mod->versions->toArray(),
 			),
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 }

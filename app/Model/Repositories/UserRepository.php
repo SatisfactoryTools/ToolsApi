@@ -4,15 +4,11 @@ namespace greeny\SatisfactoryTools\Api\Model\Repositories;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterEmailHasher;
+use Ramsey\Uuid\Uuid;
 
 /** @extends BaseRepository<User> */
 class UserRepository extends BaseRepository
 {
-
-	public function getById(int $id): ?User
-	{
-		return $this->getRepository()->find($id);
-	}
 
 	public function getByLogin(string $login): ?User
 	{
@@ -30,29 +26,17 @@ class UserRepository extends BaseRepository
 	}
 
 	/**
-	 * Hashed in PHP for the same reason as OAuthIdentityRepository::findByEmailHashes().
 	 * @param list<string> $hashes
 	 * @return list<User>
 	 */
 	public function findByEmailHashes(array $hashes, SupporterEmailHasher $hasher): array
 	{
-		if ($hashes === []) {
-			return [];
-		}
+		return $this->findByHashedEmail($hashes, $hasher);
+	}
 
-		$wanted = array_flip($hashes);
-		$ids = [];
-		$rows = $this->getRepository()->createQueryBuilder('u')
-			->select('u.id, u.email')
-			->getQuery()
-			->toIterable();
-		foreach ($rows as $row) {
-			if (isset($wanted[$hasher->hash((string) $row['email'])])) {
-				$ids[] = (int) $row['id'];
-			}
-		}
-
-		return $ids === [] ? [] : $this->getRepository()->findBy(['id' => $ids]);
+	public function getByLoginOrUuid(string $who): ?User
+	{
+		return Uuid::isValid($who) ? $this->getByUuid($who) : $this->getByLogin($who);
 	}
 
 	/**

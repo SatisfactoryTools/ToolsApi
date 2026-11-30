@@ -4,6 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Model\Repositories;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\EntityRepository;
+use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterEmailHasher;
 use InvalidArgumentException;
 
 /** @template T of object */
@@ -42,6 +43,33 @@ abstract class BaseRepository
 		if ($flush) {
 			$this->entityManager->flush();
 		}
+	}
+
+	/**
+	 * For entities with an `email` field. Hashed in PHP rather than with SQL SHA2(): MySQL's LOWER() folds case differently from mb_strtolower().
+	 * @param list<string> $hashes
+	 * @return list<T>
+	 */
+	protected function findByHashedEmail(array $hashes, SupporterEmailHasher $hasher): array
+	{
+		if ($hashes === []) {
+			return [];
+		}
+
+		$wanted = array_flip($hashes);
+		$ids = [];
+		$rows = $this->getRepository()->createQueryBuilder('e')
+			->select('e.id, e.email')
+			->where('e.email IS NOT NULL')
+			->getQuery()
+			->toIterable();
+		foreach ($rows as $row) {
+			if (isset($wanted[$hasher->hash((string) $row['email'])])) {
+				$ids[] = (int) $row['id'];
+			}
+		}
+
+		return $ids === [] ? [] : $this->getRepository()->findBy(['id' => $ids]);
 	}
 
 	/** @return EntityRepository<T> */

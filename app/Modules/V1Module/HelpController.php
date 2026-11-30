@@ -23,6 +23,7 @@ use greeny\SatisfactoryTools\Api\Schema\Responses\HelpCategoryResponse;
 use greeny\SatisfactoryTools\Api\Schema\Responses\HelpImageResponse;
 use Nette\Http\IResponse;
 use Ramsey\Uuid\Uuid;
+use Ramsey\Uuid\UuidInterface;
 
 #[Path('/help')]
 class HelpController extends BaseV1Controller
@@ -56,7 +57,7 @@ class HelpController extends BaseV1Controller
 	{
 		$article = $this->articleRepository->getBySlug((string) $request->getParameter('slug'));
 		if ($article === null || !$article->published) {
-			return $this->notFound($response, 'Article not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Article not found');
 		}
 
 		return $response->writeJsonBody($this->snapshotService->articleFile($article));
@@ -78,16 +79,16 @@ class HelpController extends BaseV1Controller
 
 	#[Path('/editor/articles/{uuid}')]
 	#[Method('GET')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function getArticle(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		if ($this->requireEditor($request) === null) {
 			return $this->forbidden($response);
 		}
 
-		$article = $this->articleRepository->getByUuid((string) $this->getUuidParameter($request));
+		$article = $this->findByUuidParameter($request, $this->articleRepository->getByUuid(...));
 		if ($article === null) {
-			return $this->notFound($response, 'Article not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Article not found');
 		}
 
 		return $response->writeJsonBody(HelpArticleResponse::fromEntity($article)->toArray());
@@ -109,9 +110,9 @@ class HelpController extends BaseV1Controller
 		$article->slug = '';
 		$article->title = '';
 
-		$error = $this->fill($article, $body, requireSlug: true);
+		$error = $this->fill($response, $article, $body, requireSlug: true);
 		if ($error !== null) {
-			return $error($response);
+			return $error;
 		}
 
 		$article->author = $user;
@@ -125,7 +126,7 @@ class HelpController extends BaseV1Controller
 
 	#[Path('/editor/articles/{uuid}')]
 	#[Method('PUT')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function updateArticle(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		$user = $this->requireEditor($request);
@@ -133,14 +134,14 @@ class HelpController extends BaseV1Controller
 			return $this->forbidden($response);
 		}
 
-		$article = $this->articleRepository->getByUuid((string) $this->getUuidParameter($request));
+		$article = $this->findByUuidParameter($request, $this->articleRepository->getByUuid(...));
 		if ($article === null) {
-			return $this->notFound($response, 'Article not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Article not found');
 		}
 
-		$error = $this->fill($article, $this->parseBody($request), requireSlug: false);
+		$error = $this->fill($response, $article, $this->parseBody($request), requireSlug: false);
 		if ($error !== null) {
-			return $error($response);
+			return $error;
 		}
 
 		$article->author = $user;
@@ -153,16 +154,16 @@ class HelpController extends BaseV1Controller
 
 	#[Path('/editor/articles/{uuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function deleteArticle(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		if ($this->requireEditor($request) === null) {
 			return $this->forbidden($response);
 		}
 
-		$article = $this->articleRepository->getByUuid((string) $this->getUuidParameter($request));
+		$article = $this->findByUuidParameter($request, $this->articleRepository->getByUuid(...));
 		if ($article === null) {
-			return $this->notFound($response, 'Article not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Article not found');
 		}
 
 		$this->articleRepository->delete($article);
@@ -199,9 +200,9 @@ class HelpController extends BaseV1Controller
 		$category->slug = '';
 		$category->name = '';
 
-		$error = $this->fillCategory($category, $body, requireSlug: true);
+		$error = $this->fillCategory($response, $category, $body, requireSlug: true);
 		if ($error !== null) {
-			return $error($response);
+			return $error;
 		}
 
 		$this->categoryRepository->save($category);
@@ -213,21 +214,21 @@ class HelpController extends BaseV1Controller
 
 	#[Path('/editor/categories/{uuid}')]
 	#[Method('PUT')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function updateCategory(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		if ($this->requireEditor($request) === null) {
 			return $this->forbidden($response);
 		}
 
-		$category = $this->categoryRepository->getByUuid((string) $this->getUuidParameter($request));
+		$category = $this->findByUuidParameter($request, $this->categoryRepository->getByUuid(...));
 		if ($category === null) {
-			return $this->notFound($response, 'Category not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Category not found');
 		}
 
-		$error = $this->fillCategory($category, $this->parseBody($request), requireSlug: false);
+		$error = $this->fillCategory($response, $category, $this->parseBody($request), requireSlug: false);
 		if ($error !== null) {
-			return $error($response);
+			return $error;
 		}
 
 		$this->categoryRepository->save($category);
@@ -238,16 +239,16 @@ class HelpController extends BaseV1Controller
 
 	#[Path('/editor/categories/{uuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function deleteCategory(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		if ($this->requireEditor($request) === null) {
 			return $this->forbidden($response);
 		}
 
-		$category = $this->categoryRepository->getByUuid((string) $this->getUuidParameter($request));
+		$category = $this->findByUuidParameter($request, $this->categoryRepository->getByUuid(...));
 		if ($category === null) {
-			return $this->notFound($response, 'Category not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Category not found');
 		}
 
 		$this->categoryRepository->delete($category);
@@ -280,19 +281,23 @@ class HelpController extends BaseV1Controller
 		}
 
 		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'data');
+		if ($invalid !== null) {
+			return $invalid;
+		}
 		$encoded = (string) ($body['data'] ?? '');
 		$encoded = preg_replace('/^data:[^,]*,/', '', $encoded) ?? $encoded;
 		$bytes = base64_decode($encoded, true);
 		if ($bytes === false || $bytes === '') {
-			return $this->badRequest($response, 'Field data must be base64-encoded file contents');
+			return $this->error($response, IResponse::S400_BadRequest, 'Field data must be base64-encoded file contents');
 		}
 		if (strlen($bytes) > HelpImageStorage::MAX_SIZE) {
-			return $this->badRequest($response, 'The image is larger than ' . (HelpImageStorage::MAX_SIZE / 1024 / 1024) . ' MB');
+			return $this->error($response, IResponse::S400_BadRequest, 'The image is larger than ' . (HelpImageStorage::MAX_SIZE / 1024 / 1024) . ' MB');
 		}
 
 		$extension = $this->imageStorage->extensionFor($bytes);
 		if ($extension === null) {
-			return $this->badRequest($response, 'Only PNG, JPEG, WebP and GIF images are accepted');
+			return $this->error($response, IResponse::S400_BadRequest, 'Only PNG, JPEG, WebP and GIF images are accepted');
 		}
 
 		$image = new HelpImage();
@@ -311,16 +316,16 @@ class HelpController extends BaseV1Controller
 
 	#[Path('/editor/images/{uuid}')]
 	#[Method('DELETE')]
-	#[RequestParameter(name: 'uuid', type: 'uuid', in: EndpointParameter::IN_PATH)]
+	#[RequestParameter(name: 'uuid', type: 'string', in: EndpointParameter::IN_PATH)]
 	public function deleteImage(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		if ($this->requireEditor($request) === null) {
 			return $this->forbidden($response);
 		}
 
-		$image = $this->imageRepository->getByUuid((string) $this->getUuidParameter($request));
+		$image = $this->findByUuidParameter($request, $this->imageRepository->getByUuid(...));
 		if ($image === null) {
-			return $this->notFound($response, 'Image not found');
+			return $this->error($response, IResponse::S404_NotFound, 'Image not found');
 		}
 
 		$this->imageStorage->delete($image->path);
@@ -343,99 +348,141 @@ class HelpController extends BaseV1Controller
 	}
 
 	/**
+	 * Everything is validated before anything is applied, so a refused request leaves the article untouched.
 	 * @param array<string, mixed> $body
-	 * @return (callable(ApiResponse): ApiResponse)|null
 	 */
-	private function fill(HelpArticle $article, array $body, bool $requireSlug): ?callable
+	private function fill(ApiResponse $response, HelpArticle $article, array $body, bool $requireSlug): ?ApiResponse
 	{
+		$changes = [];
+
 		if ($requireSlug || array_key_exists('slug', $body)) {
-			$slug = strtolower(trim((string) ($body['slug'] ?? '')));
-			if (preg_match(self::SLUG_PATTERN, $slug) !== 1 || strlen($slug) > 100) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest(
-					$response,
-					'Field slug must be lowercase words separated by dashes',
-				);
+			$slug = $this->validSlug($response, $body, $this->articleRepository->getBySlug(...), $article, 'Another article already uses this slug');
+			if ($slug instanceof ApiResponse) {
+				return $slug;
 			}
-			$existing = $this->articleRepository->getBySlug($slug);
-			if ($existing !== null && $existing !== $article) {
-				return fn (ApiResponse $response): ApiResponse => $this->conflict($response, 'Another article already uses this slug');
-			}
-			$article->slug = $slug;
+			$changes['slug'] = $slug;
 		}
 
 		if ($requireSlug || array_key_exists('title', $body)) {
+			$invalid = $this->nonScalarField($response, $body, 'title');
+			if ($invalid !== null) {
+				return $invalid;
+			}
 			$title = trim((string) ($body['title'] ?? ''));
 			if ($title === '' || strlen($title) > 200) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest($response, 'Field title is required');
+				return $this->error($response, IResponse::S400_BadRequest, 'Field title is required');
 			}
-			$article->title = $title;
+			$changes['title'] = $title;
 		}
 
 		if (array_key_exists('summary', $body)) {
+			$invalid = $this->nonScalarField($response, $body, 'summary');
+			if ($invalid !== null) {
+				return $invalid;
+			}
 			$summary = trim((string) $body['summary']);
 			if (strlen($summary) > 500) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest($response, 'Field summary is too long');
+				return $this->error($response, IResponse::S400_BadRequest, 'Field summary is too long');
 			}
-			$article->summary = $summary;
+			$changes['summary'] = $summary;
 		}
 
 		if (array_key_exists('body', $body)) {
-			$article->body = (string) $body['body'];
+			$invalid = $this->nonScalarField($response, $body, 'body');
+			if ($invalid !== null) {
+				return $invalid;
+			}
+			$changes['body'] = (string) $body['body'];
 		}
 
 		if (array_key_exists('keywords', $body)) {
 			$keywords = $this->stringList($body['keywords']);
 			if ($keywords === null) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest($response, 'Field keywords must be a list of strings');
+				return $this->error($response, IResponse::S400_BadRequest, 'Field keywords must be a list of strings');
 			}
-			$article->keywords = $keywords;
+			$changes['keywords'] = $keywords;
 		}
 
 		if (array_key_exists('seeAlso', $body)) {
 			$seeAlso = $this->stringList($body['seeAlso']);
 			if ($seeAlso === null) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest($response, 'Field seeAlso must be a list of article slugs');
+				return $this->error($response, IResponse::S400_BadRequest, 'Field seeAlso must be a list of article slugs');
 			}
 			// Unknown slugs are allowed: the target article may not be written yet.
-			$article->seeAlso = $seeAlso;
+			$changes['seeAlso'] = $seeAlso;
 		}
 
 		if (array_key_exists('topics', $body)) {
 			$topics = $this->topicMap($body['topics']);
 			if ($topics === null) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest(
-					$response,
-					'Field topics must map topic ids to anchors',
-				);
+				return $this->error($response, IResponse::S400_BadRequest, 'Field topics must map topic ids to anchors');
 			}
 			$claimed = $this->claimedTopic($topics, $article);
 			if ($claimed !== null) {
-				return fn (ApiResponse $response): ApiResponse => $this->conflict(
-					$response,
-					sprintf('Topic %s is already answered by another article', $claimed),
-				);
+				return $this->error($response, IResponse::S409_Conflict, sprintf('Topic %s is already answered by another article', $claimed));
 			}
-			$article->topics = $topics;
+			$changes['topics'] = $topics;
 		}
 
 		if (array_key_exists('category', $body)) {
 			if ($body['category'] === null || $body['category'] === '') {
-				$article->category = null;
+				$changes['category'] = null;
 			} else {
-				$category = $this->categoryRepository->getByUuid((string) $body['category']);
+				$categoryUuid = $this->toUuid($body['category']);
+				$category = $categoryUuid !== null ? $this->categoryRepository->getByUuid($categoryUuid) : null;
 				if ($category === null) {
-					return fn (ApiResponse $response): ApiResponse => $this->badRequest($response, 'Category not found');
+					return $this->error($response, IResponse::S400_BadRequest, 'Category not found');
 				}
-				$article->category = $category;
+				$changes['category'] = $category;
 			}
 		}
 
 		if (array_key_exists('position', $body)) {
-			$article->position = (int) $body['position'];
+			$changes['position'] = (int) $body['position'];
 		}
 
 		if (array_key_exists('published', $body)) {
-			$article->published = (bool) $body['published'];
+			$changes['published'] = (bool) $body['published'];
+		}
+
+		foreach ($changes as $property => $value) {
+			$article->$property = $value;
+		}
+
+		return null;
+	}
+
+	/** @param array<string, mixed> $body */
+	private function fillCategory(ApiResponse $response, HelpCategory $category, array $body, bool $requireSlug): ?ApiResponse
+	{
+		$changes = [];
+
+		if ($requireSlug || array_key_exists('slug', $body)) {
+			$slug = $this->validSlug($response, $body, $this->categoryRepository->getBySlug(...), $category, 'Another category already uses this slug');
+			if ($slug instanceof ApiResponse) {
+				return $slug;
+			}
+			$changes['slug'] = $slug;
+		}
+
+		if ($requireSlug || array_key_exists('name', $body)) {
+			$invalid = $this->nonScalarField($response, $body, 'name');
+			if ($invalid !== null) {
+				return $invalid;
+			}
+			$name = trim((string) ($body['name'] ?? ''));
+			if ($name === '' || strlen($name) > 200) {
+				return $this->error($response, IResponse::S400_BadRequest, 'Field name is required');
+			}
+			$changes['name'] = $name;
+		}
+
+		if (array_key_exists('position', $body)) {
+			$changes['position'] = (int) $body['position'];
+		}
+
+		foreach ($changes as $property => $value) {
+			$category->$property = $value;
 		}
 
 		return null;
@@ -443,38 +490,36 @@ class HelpController extends BaseV1Controller
 
 	/**
 	 * @param array<string, mixed> $body
-	 * @return (callable(ApiResponse): ApiResponse)|null
+	 * @param callable(string): (HelpArticle|HelpCategory|null) $findBySlug
 	 */
-	private function fillCategory(HelpCategory $category, array $body, bool $requireSlug): ?callable
+	private function validSlug(ApiResponse $response, array $body, callable $findBySlug, HelpArticle|HelpCategory $entity, string $takenMessage): string|ApiResponse
 	{
-		if ($requireSlug || array_key_exists('slug', $body)) {
-			$slug = strtolower(trim((string) ($body['slug'] ?? '')));
-			if (preg_match(self::SLUG_PATTERN, $slug) !== 1 || strlen($slug) > 100) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest(
-					$response,
-					'Field slug must be lowercase words separated by dashes',
-				);
-			}
-			$existing = $this->categoryRepository->getBySlug($slug);
-			if ($existing !== null && $existing !== $category) {
-				return fn (ApiResponse $response): ApiResponse => $this->conflict($response, 'Another category already uses this slug');
-			}
-			$category->slug = $slug;
+		$invalid = $this->nonScalarField($response, $body, 'slug');
+		if ($invalid !== null) {
+			return $invalid;
+		}
+		$slug = strtolower(trim((string) ($body['slug'] ?? '')));
+		if (preg_match(self::SLUG_PATTERN, $slug) !== 1 || strlen($slug) > 100) {
+			return $this->error($response, IResponse::S400_BadRequest, 'Field slug must be lowercase words separated by dashes');
+		}
+		$existing = $findBySlug($slug);
+		if ($existing !== null && $existing !== $entity) {
+			return $this->error($response, IResponse::S409_Conflict, $takenMessage);
 		}
 
-		if ($requireSlug || array_key_exists('name', $body)) {
-			$name = trim((string) ($body['name'] ?? ''));
-			if ($name === '' || strlen($name) > 200) {
-				return fn (ApiResponse $response): ApiResponse => $this->badRequest($response, 'Field name is required');
-			}
-			$category->name = $name;
-		}
+		return $slug;
+	}
 
-		if (array_key_exists('position', $body)) {
-			$category->position = (int) $body['position'];
-		}
+	/**
+	 * @template T of object
+	 * @param callable(UuidInterface): (T|null) $findByUuid
+	 * @return T|null
+	 */
+	private function findByUuidParameter(ApiRequest $request, callable $findByUuid): ?object
+	{
+		$uuid = $this->getUuidParameter($request);
 
-		return null;
+		return $uuid !== null ? $findByUuid($uuid) : null;
 	}
 
 	/** @param array<string, string> $topics */
@@ -535,30 +580,14 @@ class HelpController extends BaseV1Controller
 
 	private function requireEditor(ApiRequest $request): ?User
 	{
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
+		$user = $this->currentUser($request);
 		return $user !== null && $user->helpEditor ? $user : null;
-	}
-
-	private function badRequest(ApiResponse $response, string $message): ApiResponse
-	{
-		return $response->withStatus(IResponse::S400_BadRequest)->writeJsonBody(['error' => $message]);
-	}
-
-	private function conflict(ApiResponse $response, string $message): ApiResponse
-	{
-		return $response->withStatus(IResponse::S409_Conflict)->writeJsonBody(['error' => $message]);
-	}
-
-	private function notFound(ApiResponse $response, string $message): ApiResponse
-	{
-		return $response->withStatus(IResponse::S404_NotFound)->writeJsonBody(['error' => $message]);
 	}
 
 	// Deliberately 403 for signed-out users too: the editor is not advertised.
 	private function forbidden(ApiResponse $response): ApiResponse
 	{
-		return $response->withStatus(IResponse::S403_Forbidden)->writeJsonBody(['error' => 'Forbidden']);
+		return $this->error($response, IResponse::S403_Forbidden, 'Forbidden');
 	}
 
 }

@@ -33,36 +33,12 @@ class OAuthIdentityRepository extends BaseRepository
 	}
 
 	/**
-	 * Hashed in PHP rather than with SQL SHA2(): MySQL's LOWER() folds case differently from mb_strtolower().
 	 * @param list<string> $hashes
 	 * @return list<OAuthIdentity>
 	 */
 	public function findByEmailHashes(array $hashes, SupporterEmailHasher $hasher): array
 	{
-		if ($hashes === []) {
-			return [];
-		}
-
-		$wanted = array_flip($hashes);
-		$ids = [];
-		$rows = $this->getRepository()->createQueryBuilder('i')
-			->select('i.id, i.email')
-			->where('i.email IS NOT NULL')
-			->getQuery()
-			->toIterable();
-		foreach ($rows as $row) {
-			if (isset($wanted[$hasher->hash((string) $row['email'])])) {
-				$ids[] = (int) $row['id'];
-			}
-		}
-
-		return $ids === [] ? [] : $this->getRepository()->findBy(['id' => $ids]);
-	}
-
-	/** @return list<OAuthIdentity> */
-	public function findByProvider(string $provider): array
-	{
-		return $this->getRepository()->findBy(['provider' => $provider]);
+		return $this->findByHashedEmail($hashes, $hasher);
 	}
 
 	public function countForUser(User $user): int

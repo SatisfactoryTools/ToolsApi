@@ -16,6 +16,8 @@ class Bootstrap
 		$this->rootDir = dirname(__DIR__);
 		$this->configurator = new Configurator;
 		$this->configurator->setTempDirectory($this->rootDir . '/temp');
+		// Nette derives the default from the running script, which is bin/ for the console.
+		$this->configurator->addStaticParameters(['wwwDir' => $this->rootDir . '/www']);
 	}
 
 	public function bootWebApplication(): Container

@@ -7,8 +7,6 @@ use greeny\SatisfactoryTools\Api\Model\Entities\HelpArticle;
 use greeny\SatisfactoryTools\Api\Model\Repositories\HelpArticleRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\HelpCategoryRepository;
 use greeny\SatisfactoryTools\Api\Utils\MarkdownSections;
-use JsonException;
-use RuntimeException;
 
 class HelpSnapshotService
 {
@@ -18,15 +16,15 @@ class HelpSnapshotService
 	public function __construct(
 		private readonly HelpArticleRepository $articleRepository,
 		private readonly HelpCategoryRepository $categoryRepository,
-		private readonly string $wwwDir,
-		private readonly string $lockDir,
+		private readonly WwwFiles $files,
+		private readonly FileLock $lock,
 	)
 	{
 	}
 
 	public function rebuild(): void
 	{
-		$this->withLock(function (): void {
+		$this->lock->synchronized('help-snapshot', function (): void {
 			$articles = $this->articleRepository->getPublished();
 			$generatedAt = new DateTimeImmutable();
 
@@ -112,31 +110,11 @@ class HelpSnapshotService
 		];
 	}
 
-	/** The lock file is never unlinked - that would reintroduce the race. */
-	private function withLock(callable $callback): void
-	{
-		if (!is_dir($this->lockDir) && !@mkdir($this->lockDir, 0o775, true) && !is_dir($this->lockDir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create lock directory: %s', $this->lockDir));
-		}
-
-		$handle = @fopen($this->lockDir . '/help-snapshot.lock', 'c'); // @ intentional
-		if ($handle === false || !flock($handle, LOCK_EX)) {
-			throw new RuntimeException('Could not acquire the help snapshot lock');
-		}
-
-		try {
-			$callback();
-		} finally {
-			flock($handle, LOCK_UN);
-			fclose($handle);
-		}
-	}
-
 	/** @param string[] $keptSlugs */
 	private function removeStaleArticles(array $keptSlugs): void
 	{
 		$kept = array_flip($keptSlugs);
-		foreach (glob($this->absolutePath(self::DIR . '/articles') . '/*.json') ?: [] as $file) {
+		foreach (glob($this->files->path(self::DIR . '/articles') . '/*.json') ?: [] as $file) {
 			if (!isset($kept[basename($file, '.json')])) {
 				@unlink($file); // @ intentional
 			}
@@ -146,30 +124,7 @@ class HelpSnapshotService
 	/** @param array<string, mixed> $data */
 	private function write(string $relativePath, array $data): void
 	{
-		$absolute = $this->absolutePath($relativePath);
-
-		$dir = dirname($absolute);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create directory: %s', $dir));
-		}
-
-		try {
-			$json = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-		} catch (JsonException $e) {
-			throw new RuntimeException('Could not encode help data', 0, $e);
-		}
-
-		// Write-then-rename, so a reader never sees a half-written file.
-		$tmp = $absolute . '.tmp';
-		if (@file_put_contents($tmp, $json) === false || !@rename($tmp, $absolute)) { // @ intentional
-			@unlink($tmp); // @ intentional
-			throw new RuntimeException(sprintf('Could not write help file: %s', $relativePath));
-		}
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
+		$this->files->writeJsonAtomic($relativePath, $data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 	}
 
 }

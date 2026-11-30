@@ -45,14 +45,12 @@ class SupportersController extends BaseV1Controller
 	public function patreonWebhook(ApiRequest $request, ApiResponse $response): ApiResponse
 	{
 		if (!$this->patreon->isWebhookEnabled()) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'Not found']);
+			return $this->error($response, IResponse::S404_NotFound, 'Not found');
 		}
 
 		$body = (string) $request->getBody();
 		if (!$this->patreon->verifyWebhook($body, $request->getHeaderLine('X-Patreon-Signature'))) {
-			return $response->withStatus(IResponse::S401_Unauthorized)
-				->writeJsonBody(['error' => 'Invalid signature']);
+			return $this->error($response, IResponse::S401_Unauthorized, 'Invalid signature');
 		}
 
 		$entry = $this->patreon->entryOfWebhook($this->parseBodyString($body));
@@ -62,8 +60,7 @@ class SupportersController extends BaseV1Controller
 			} catch (Throwable $e) {
 				$this->logger->error('Patreon webhook failed: ' . $e->getMessage(), ['exception' => $e]);
 
-				return $response->withStatus(IResponse::S500_InternalServerError)
-					->writeJsonBody(['error' => 'Could not record the member']);
+				return $this->error($response, IResponse::S500_InternalServerError, 'Could not record the member');
 			}
 		}
 

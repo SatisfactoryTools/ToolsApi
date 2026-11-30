@@ -7,7 +7,6 @@ use greeny\SatisfactoryTools\Api\Model\Entities\ModVersion;
 use greeny\SatisfactoryTools\Api\Model\Repositories\ModRepository;
 use greeny\SatisfactoryTools\Api\Model\Services\Ficsit\FicsitAppClient;
 use greeny\SatisfactoryTools\Api\Model\Services\Ficsit\FicsitAppException;
-use JsonException;
 use Nette\Caching\Cache;
 use Nette\Caching\Storage;
 
@@ -28,7 +27,7 @@ class ModCatalog
 		Storage $storage,
 		private readonly ModRepository $modRepository,
 		private readonly FicsitAppClient $ficsitApp,
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 		$this->cache = new Cache($storage, 'mod-catalog');
@@ -123,7 +122,7 @@ class ModCatalog
 	/** @return array<string, int> */
 	private function counts(string $dataPath): array
 	{
-		$file = rtrim($this->wwwDir, '/') . '/' . ltrim($dataPath, '/');
+		$file = $this->files->path($dataPath);
 		$key = 'counts/' . sha1($dataPath);
 		$cached = $this->cache->load($key);
 		if (is_array($cached)) {
@@ -131,16 +130,11 @@ class ModCatalog
 		}
 
 		$counts = array_fill_keys(self::COUNTED_COLLECTIONS, 0);
-		$contents = is_file($file) ? @file_get_contents($file) : false; // @ intentional
-		if ($contents === false) {
+		$json = $this->files->tryReadJson($dataPath);
+		if ($json === null) {
 			return $counts;
 		}
-		try {
-			$json = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-		} catch (JsonException) {
-			return $counts;
-		}
-		$data = is_array($json['data'] ?? null) ? $json['data'] : (is_array($json) ? $json : []);
+		$data = is_array($json['data'] ?? null) ? $json['data'] : $json;
 		foreach (self::COUNTED_COLLECTIONS as $collection) {
 			$counts[$collection] = is_array($data[$collection] ?? null) ? count($data[$collection]) : 0;
 		}

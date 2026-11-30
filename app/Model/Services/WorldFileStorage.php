@@ -2,8 +2,6 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services;
 
-use RuntimeException;
-
 /**
  * Content-addressed world files under www/data/world, shared by every version whose world matches:
  * `source-*.json` (extracted default world, the generator's input) and `collectibles-*.json` come from
@@ -16,8 +14,10 @@ class WorldFileStorage
 
 	private const int HASH_LENGTH = 16;
 
+	private const int JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
+
 	public function __construct(
-		private readonly string $wwwDir,
+		private readonly WwwFiles $files,
 	)
 	{
 	}
@@ -28,22 +28,10 @@ class WorldFileStorage
 	 */
 	public function storeNodes(array $nodes): string
 	{
-		$json = json_encode($nodes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+		$json = json_encode($nodes, self::JSON_FLAGS | JSON_THROW_ON_ERROR);
 		$relativePath = sprintf('%s/nodes-%s.json', self::DIR, substr(hash('sha256', $json), 0, self::HASH_LENGTH));
-		$absolute = $this->absolutePath($relativePath);
-		if (is_file($absolute)) {
-			return $relativePath;
-		}
-
-		$dir = dirname($absolute);
-		if (!is_dir($dir) && !@mkdir($dir, 0o775, true) && !is_dir($dir)) { // @ intentional
-			throw new RuntimeException(sprintf('Could not create directory: %s', $dir));
-		}
-
-		$tmp = $absolute . '.' . bin2hex(random_bytes(4)) . '.tmp';
-		if (@file_put_contents($tmp, $json) === false || !@rename($tmp, $absolute)) { // @ intentional
-			@unlink($tmp); // @ intentional
-			throw new RuntimeException(sprintf('Could not write world nodes file: %s', $relativePath));
+		if (!is_file($this->files->path($relativePath))) {
+			$this->files->writeAtomic($relativePath, $json);
 		}
 
 		return $relativePath;
@@ -59,14 +47,9 @@ class WorldFileStorage
 			return null;
 		}
 
-		$absolute = $this->absolutePath($relativePath);
+		$absolute = $this->files->path($relativePath);
 
 		return is_file($absolute) ? $absolute : null;
-	}
-
-	private function absolutePath(string $relativePath): string
-	{
-		return rtrim($this->wwwDir, '/') . '/' . ltrim($relativePath, '/');
 	}
 
 }

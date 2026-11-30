@@ -3,7 +3,7 @@
 namespace greeny\SatisfactoryTools\Api\Model\Services\OAuth;
 
 /** GitHub may hide the email on the profile, so it's read from the dedicated emails endpoint. */
-class GithubProvider extends AbstractOAuthProvider
+class GithubProvider extends AbstractAuthorizationCodeProvider
 {
 
 	private const AuthorizeUrl = 'https://github.com/login/oauth/authorize';
@@ -11,47 +11,15 @@ class GithubProvider extends AbstractOAuthProvider
 	private const UserUrl = 'https://api.github.com/user';
 	private const EmailsUrl = 'https://api.github.com/user/emails';
 
-	public function __construct(
-		private readonly string $clientId,
-		private readonly string $clientSecret,
-	)
-	{
-	}
-
 	public function getKey(): string
 	{
 		return 'github';
 	}
 
-	public function getAuthorizationUrl(string $state, string $redirectUri): string
-	{
-		return self::AuthorizeUrl . '?' . http_build_query([
-			'client_id' => $this->clientId,
-			'redirect_uri' => $redirectUri,
-			'scope' => 'read:user user:email',
-			'state' => $state,
-			'allow_signup' => 'true',
-		]);
-	}
-
 	public function fetchUserInfo(array $params, string $redirectUri): OAuthUserInfo
 	{
-		$code = (string) ($params['code'] ?? '');
-		if ($code === '') {
-			throw new OAuthException('GitHub did not return an authorization code');
-		}
-
-		$token = $this->postForm(self::TokenUrl, [
-			'client_id' => $this->clientId,
-			'client_secret' => $this->clientSecret,
-			'code' => $code,
-			'redirect_uri' => $redirectUri,
-		]);
-
-		$accessToken = (string) ($token['access_token'] ?? '');
-		if ($accessToken === '') {
-			throw new OAuthException('GitHub did not return an access token');
-		}
+		// GitHub's token endpoint needs no grant_type.
+		$accessToken = $this->exchangeCode($params, $redirectUri);
 
 		$authHeader = ['Authorization' => 'Bearer ' . $accessToken];
 
@@ -65,6 +33,30 @@ class GithubProvider extends AbstractOAuthProvider
 		$avatarUrl = isset($user['avatar_url']) ? (string) $user['avatar_url'] : null;
 
 		return new OAuthUserInfo($id, $this->resolveEmail($authHeader), $nickname, $avatarUrl);
+	}
+
+	protected function displayName(): string
+	{
+		return 'GitHub';
+	}
+
+	protected function authorizeUrl(): string
+	{
+		return self::AuthorizeUrl;
+	}
+
+	protected function tokenUrl(): string
+	{
+		return self::TokenUrl;
+	}
+
+	protected function authorizeParams(string $state): array
+	{
+		return [
+			'scope' => 'read:user user:email',
+			'state' => $state,
+			'allow_signup' => 'true',
+		];
 	}
 
 	/** @param array<string, string> $authHeader */

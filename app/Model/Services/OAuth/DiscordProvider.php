@@ -2,7 +2,7 @@
 
 namespace greeny\SatisfactoryTools\Api\Model\Services\OAuth;
 
-class DiscordProvider extends AbstractOAuthProvider
+class DiscordProvider extends AbstractAuthorizationCodeProvider
 {
 
 	private const AuthorizeUrl = 'https://discord.com/oauth2/authorize';
@@ -10,49 +10,14 @@ class DiscordProvider extends AbstractOAuthProvider
 	private const UserUrl = 'https://discord.com/api/users/@me';
 	private const AvatarCdn = 'https://cdn.discordapp.com/avatars/';
 
-	public function __construct(
-		private readonly string $clientId,
-		private readonly string $clientSecret,
-	)
-	{
-	}
-
 	public function getKey(): string
 	{
 		return 'discord';
 	}
 
-	public function getAuthorizationUrl(string $state, string $redirectUri): string
-	{
-		return self::AuthorizeUrl . '?' . http_build_query([
-			'client_id' => $this->clientId,
-			'redirect_uri' => $redirectUri,
-			'response_type' => 'code',
-			'scope' => 'identify email',
-			'state' => $state,
-			'prompt' => 'none',
-		]);
-	}
-
 	public function fetchUserInfo(array $params, string $redirectUri): OAuthUserInfo
 	{
-		$code = (string) ($params['code'] ?? '');
-		if ($code === '') {
-			throw new OAuthException('Discord did not return an authorization code');
-		}
-
-		$token = $this->postForm(self::TokenUrl, [
-			'client_id' => $this->clientId,
-			'client_secret' => $this->clientSecret,
-			'grant_type' => 'authorization_code',
-			'code' => $code,
-			'redirect_uri' => $redirectUri,
-		]);
-
-		$accessToken = (string) ($token['access_token'] ?? '');
-		if ($accessToken === '') {
-			throw new OAuthException('Discord did not return an access token');
-		}
+		$accessToken = $this->exchangeCode($params, $redirectUri, ['grant_type' => 'authorization_code']);
 
 		$user = $this->getJson(self::UserUrl, ['Authorization' => 'Bearer ' . $accessToken]);
 
@@ -79,6 +44,31 @@ class DiscordProvider extends AbstractOAuthProvider
 		}
 
 		return new OAuthUserInfo($id, $email, $nickname !== '' ? $nickname : null, $avatarUrl);
+	}
+
+	protected function displayName(): string
+	{
+		return 'Discord';
+	}
+
+	protected function authorizeUrl(): string
+	{
+		return self::AuthorizeUrl;
+	}
+
+	protected function tokenUrl(): string
+	{
+		return self::TokenUrl;
+	}
+
+	protected function authorizeParams(string $state): array
+	{
+		return [
+			'response_type' => 'code',
+			'scope' => 'identify email',
+			'state' => $state,
+			'prompt' => 'none',
+		];
 	}
 
 }

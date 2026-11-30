@@ -4,7 +4,7 @@ namespace greeny\SatisfactoryTools\Api\Schema\Responses;
 
 use greeny\SatisfactoryTools\Api\Model\Entities\HelpArticle;
 
-class HelpArticleResponse
+class HelpArticleResponse extends JsonResponseBody
 {
 
 	/**
@@ -49,12 +49,6 @@ class HelpArticleResponse
 			createdAt: $article->createdAt->format('c'),
 			updatedAt: $article->updatedAt->format('c'),
 		);
-	}
-
-	/** @return array<string, mixed> */
-	public function toArray(): array
-	{
-		return json_decode(json_encode($this) ?: '[]', true);
 	}
 
 }

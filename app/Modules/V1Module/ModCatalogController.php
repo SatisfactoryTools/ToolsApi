@@ -6,7 +6,6 @@ use Apitte\Core\Annotation\Controller\Method;
 use Apitte\Core\Annotation\Controller\Path;
 use Apitte\Core\Http\ApiRequest;
 use Apitte\Core\Http\ApiResponse;
-use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Services\Ficsit\FicsitAppClient;
 use greeny\SatisfactoryTools\Api\Model\Services\Ficsit\FicsitAppException;
 use greeny\SatisfactoryTools\Api\Model\Services\ModCatalog;
@@ -46,16 +45,13 @@ class ModCatalogController extends BaseV1Controller
 		$link = $body['link'] ?? null;
 		$reference = is_string($link) && strlen($link) <= 512 ? FicsitAppClient::parseLink($link) : null;
 		if ($reference === null) {
-			return $response->withStatus(IResponse::S400_BadRequest)
-				->writeJsonBody(['error' => 'Paste the link of a mod page on ficsit.app, like https://ficsit.app/mod/RocketFuelRebalancePatch.']);
+			return $this->error($response, IResponse::S400_BadRequest, 'Paste the link of a mod page on ficsit.app, like https://ficsit.app/mod/RocketFuelRebalancePatch.');
 		}
 
 		try {
 			$this->rateLimiter->hit('modSuggestion', ClientIp::of($request));
 		} catch (RateLimitExceeded $e) {
-			return $response->withStatus(IResponse::S429_TooManyRequests)
-				->withHeader('Retry-After', (string) $e->retryAfter)
-				->writeJsonBody(['error' => 'You have suggested a lot of mods. Please try again later.']);
+			return $this->tooManyRequests($response, $e, 'You have suggested a lot of mods. Please try again later.');
 		}
 
 		if ($this->catalog->isPublicReference($reference)) {
@@ -66,20 +62,16 @@ class ModCatalogController extends BaseV1Controller
 			$suggestion = $this->suggestions->find($reference);
 		} catch (FicsitAppException $e) {
 			$this->logger->warning('Mod suggestion lookup failed: ' . $e->getMessage());
-			return $response->withStatus(IResponse::S502_BadGateway)
-				->writeJsonBody(['error' => 'Could not check the mod on ficsit.app. Please try again later.']);
+			return $this->error($response, IResponse::S502_BadGateway, 'Could not check the mod on ficsit.app. Please try again later.');
 		}
 		if ($suggestion === null) {
-			return $response->withStatus(IResponse::S404_NotFound)
-				->writeJsonBody(['error' => 'ficsit.app has no mod "' . $reference . '". Check the link.']);
+			return $this->error($response, IResponse::S404_NotFound, 'ficsit.app has no mod "' . $reference . '". Check the link.');
 		}
 		if ($suggestion->reference !== $reference && $this->catalog->isPublicReference($suggestion->reference)) {
 			return $response->writeJsonBody(['status' => 'available', 'reference' => $suggestion->reference, 'name' => $suggestion->name]);
 		}
 
-		/** @var User|null $user */
-		$user = $request->getAttribute('user');
-		$counted = $this->suggestions->suggest($suggestion, ClientIp::of($request), $user);
+		$counted = $this->suggestions->suggest($suggestion, ClientIp::of($request), $this->currentUser($request));
 
 		return $response->writeJsonBody([
 			'status' => $counted ? 'counted' : 'alreadySuggested',
