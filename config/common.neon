@@ -16,8 +16,6 @@ parameters:
 	errorReportDiscordChannelId: ''
 	modImportOwnerUuid: ''
 
-	# Browser origins the API answers (comma-separated, exact match, e.g. 'https://www.example.com,tauri://localhost').
-	# Others get 403. Empty allows every origin.
 	apiAllowedOrigins: ''
 
 	# Public base URL of this API, for absolute image URLs in link previews (GET /v1/meta).

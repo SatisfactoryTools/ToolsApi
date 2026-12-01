@@ -1,8 +1,5 @@
-# Only the official app may read these cross-origin (forks run their own backend). Apache serves them
-# without PHP, so this list mirrors apiAllowedOrigins by hand: production, beta host, desktop app
-# (tauri://localhost on macOS/Linux, http://tauri.localhost on Windows) and local development.
 <IfModule mod_setenvif.c>
-	SetEnvIf Origin "^(https://(www\.|new\.)?satisfactorytools\.com|tauri://localhost|https?://tauri\.localhost|https?://localhost(:[0-9]+)?)$" CORS_ALLOWED_ORIGIN=$1
+	SetEnvIf Origin "^(https://www\.satisfactorytools\.com|tauri://localhost|http://tauri\.localhost)$" CORS_ALLOWED_ORIGIN=$1
 </IfModule>
 <IfModule mod_headers.c>
 	Header set Access-Control-Allow-Origin "%{CORS_ALLOWED_ORIGIN}e" env=CORS_ALLOWED_ORIGIN

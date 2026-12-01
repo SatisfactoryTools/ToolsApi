@@ -26,10 +26,9 @@ class CorsMiddleware implements IMiddleware
 	{
 		$origin = $request->getHeaderLine('Origin');
 
-		if ($origin !== '' && !$this->allowedOrigins->allows($origin)) {
+		if (!$this->allowedOrigins->allows($origin)) {
 			$this->logRejected($request, $origin);
 
-			// The origin header lets a fork's page read the reason on simple requests instead of a bare CORS failure; the body reveals nothing else.
 			return $this->withCorsHeaders(
 				JsonResponses::error($response, IResponse::S403_Forbidden, self::OfficialAppOnlyMessage, ['reason' => self::OfficialAppOnlyReason]),
 				$origin,

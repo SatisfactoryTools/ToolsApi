@@ -122,7 +122,7 @@ exact match). When it is empty, every origin is allowed (local development, self
 
 ```neon
 parameters:
-	apiAllowedOrigins: 'https://www.satisfactorytools.com,https://new.satisfactorytools.com,tauri://localhost,http://tauri.localhost'
+	apiAllowedOrigins: 'https://www.satisfactorytools.com,tauri://localhost,http://tauri.localhost'
 ```
 
 - allowed origin: the origin is echoed in `Access-Control-Allow-Origin` (never `*`), with `Vary: Origin`
