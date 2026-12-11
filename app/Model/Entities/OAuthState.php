@@ -42,7 +42,7 @@ class OAuthState
 	#[ORM\Column(nullable: true)]
 	public ?DateTimeImmutable $prefetchStartedAt = null;
 
-	/** @var array{paramsHash: string, user: array<string, string|null>|null}|null */
+	/** @var array{paramsHash: string, paramHashes?: array<string, string>, user: array<string, string|null>|null}|null */
 	#[ORM\Column(type: 'json', nullable: true)]
 	public ?array $prefetch = null;
 

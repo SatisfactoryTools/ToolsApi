@@ -146,7 +146,9 @@ class OAuthService
 	private function logRejectedState(string $reason, string $providerKey, ?OAuthState $state): void
 	{
 		$now = new DateTimeImmutable();
-		$this->logger->warning('OAuth callback rejected: ' . $reason, [
+		// Info, not warning: the user gets a clear message, and the causes seen so far are their own (a reloaded
+		// callback page, a callback URL revisited from history, a link opened after the state was cleaned up).
+		$this->logger->info('OAuth callback rejected: ' . $reason, [
 			'provider' => $providerKey,
 			'stateProvider' => $state?->provider,
 			'desktop' => $state !== null && $state->pollToken !== null,
@@ -179,7 +181,11 @@ class OAuthService
 		} catch (AuthException) {
 			// Already logged by the provider; the callback reports the failure to the user.
 		} finally {
-			$state->prefetch = ['paramsHash' => $this->paramsHash($params), 'user' => $info?->toArray()];
+			$state->prefetch = [
+				'paramsHash' => $this->paramsHash($params),
+				'paramHashes' => $this->paramHashes($params),
+				'user' => $info?->toArray(),
+			];
 			$this->stateRepository->save($state);
 		}
 	}
@@ -196,7 +202,9 @@ class OAuthService
 				return $info;
 			}
 		} elseif ($prefetch !== null) {
-			$this->logger->warning('OAuth prefetch parameters differ from the callback', ['provider' => $providerKey]);
+			$this->logger->warning('OAuth prefetch parameters differ from the callback', [
+				'provider' => $providerKey,
+			] + $this->paramsDiff($prefetch['paramHashes'] ?? null, $params));
 		}
 
 		// No usable prefetch (index.php absent, or it failed): the code may still be valid, so redeem it here.
@@ -223,6 +231,41 @@ class OAuthService
 		ksort($strings);
 
 		return hash('sha256', (string) json_encode($strings));
+	}
+
+	/**
+	 * Per-parameter digests, so a mismatch can be narrowed down to the keys that differ without storing the values.
+	 * @param array<string, mixed> $params
+	 * @return array<string, string>
+	 */
+	private function paramHashes(array $params): array
+	{
+		$hashes = [];
+		foreach (array_filter($params, 'is_string') as $key => $value) {
+			$hashes[(string) $key] = substr(hash('sha256', $value), 0, 16);
+		}
+
+		return $hashes;
+	}
+
+	/**
+	 * Key names only: the values may be single-use codes.
+	 * @param mixed $prefetchHashes Absent on states prefetched before paramHashes existed.
+	 * @param array<string, mixed> $params
+	 * @return array<string, list<string>>
+	 */
+	private function paramsDiff(mixed $prefetchHashes, array $params): array
+	{
+		if (!is_array($prefetchHashes)) {
+			return [];
+		}
+		$callbackHashes = $this->paramHashes($params);
+
+		return [
+			'onlyInPrefetch' => array_values(array_map('strval', array_keys(array_diff_key($prefetchHashes, $callbackHashes)))),
+			'onlyInCallback' => array_values(array_map('strval', array_keys(array_diff_key($callbackHashes, $prefetchHashes)))),
+			'valueDiffers' => array_values(array_map('strval', array_keys(array_diff_assoc(array_intersect_key($callbackHashes, $prefetchHashes), $prefetchHashes)))),
+		];
 	}
 
 	/** @throws OAuthConfirmationRequired */
