@@ -59,13 +59,14 @@ class AuthController extends BaseV1Controller
 		}
 
 		try {
-			$this->authService->register($login, $email, $password);
+			$user = $this->authService->register($login, $email, $password);
 		} catch (AuthException $e) {
 			return $this->error($response, IResponse::S409_Conflict, $e->getMessage());
 		}
 
+		// Tokens come with the answer, so a new account is signed in straight away.
 		return $response->withStatus(IResponse::S201_Created)
-			->writeJsonBody(['message' => 'Account created successfully']);
+			->writeJsonBody(['message' => 'Account created successfully'] + TokenResponse::fromTokens($this->authService->issueTokensForUser($user))->toArray());
 	}
 
 	#[Path('/login')]
@@ -91,7 +92,7 @@ class AuthController extends BaseV1Controller
 		} catch (RateLimitExceeded $e) {
 			return $this->tooManyRequests($response, $e);
 		} catch (AuthException) {
-			return $this->error($response, IResponse::S401_Unauthorized, 'Invalid credentials');
+			return $this->error($response, IResponse::S401_Unauthorized, 'Wrong username or password.');
 		}
 
 		return $response->writeJsonBody(TokenResponse::fromTokens($tokens)->toArray());

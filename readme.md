@@ -146,6 +146,9 @@ Authentication
   rotated on every use. A rotated token is kept for 7 days: presenting it again within 60 seconds
   of its rotation (two tabs refreshing at once) just issues another pair, later it revokes every
   refresh token of that account. Password reset tokens are stored hashed too.
+- **Ending every session**: access tokens carry the user's `sessionVersion` (claim `sv`; tokens
+  without it count as 0). Changing the password or "sign out everywhere" raises it and deletes
+  every refresh token, so all access tokens issued before stop working at once.
 - **Login throttling**: see "Rate limits" below.
 
 `JwtMiddleware` validates the bearer token and exposes the `User` on the request
@@ -154,12 +157,19 @@ attribute `user` (or `null` when no token is present); an invalid token returns 
 Endpoints (v1)
 --------------
 
-- `POST /v1/auth/{register,login,refresh,logout,forgot-password,reset-password}`
+- `POST /v1/auth/{register,login,refresh,logout,forgot-password,reset-password}` - register
+  answers with a token pair too, so a new account is signed in straight away
 - `GET|POST /v1/auth/oauth/{providers,{provider}/start,{provider}/callback,connections}`,
   `DELETE /v1/auth/oauth/{provider}` - third-party sign-in (Steam, Discord, GitHub, Google);
   `POST /v1/auth/oauth/desktop/poll` - the desktop app's poll (see "Desktop sign-in" below)
 - `GET|PUT /v1/account` - the signed-in user's profile (resolved greeting name, provider
   nicknames/avatars) and their self-chosen display name (see docs/account-and-plan-counts.md)
+- `POST /v1/account/password` (`currentPassword`, `newPassword`; accounts with a password only,
+  shares the login throttling) - answers with a new token pair and ends every other session;
+  `POST /v1/account/sign-out-everywhere` - ends every session, the caller's too;
+  `DELETE /v1/account` (body `login` = the account's login) - deletes the account with its
+  plans, folders, settings, games, shares and sign-in methods; refused with `409` and `mods`
+  (a count) while the user still owns mods
 - `GET|POST /v1/versions` - list / create custom game versions
 - `GET /v1/versions/plan-counts` - per-version plan count + last-edit time for the signed-in user
 - `GET /v1/versions/{uuid}` - fetch any version by UUID (public; used to load shared versions)

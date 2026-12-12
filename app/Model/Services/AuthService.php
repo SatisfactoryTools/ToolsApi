@@ -82,7 +82,7 @@ class AuthService
 		$valid = $this->passwords->verify($password, $user?->passwordHash ?? self::TIMING_HASH);
 		if ($user === null || $user->passwordHash === null || !$valid) {
 			$this->rateLimiter->recordLoginFailure($login);
-			throw new AuthException('Invalid credentials');
+			throw new AuthException('Wrong username or password.');
 		}
 
 		$this->rateLimiter->clearLoginFailures($login);
@@ -136,7 +136,41 @@ class AuthService
 			return null;
 		}
 
-		return $this->userRepository->getByUuid($decoded['sub']);
+		$user = $this->userRepository->getByUuid($decoded['sub']);
+		// Tokens from before the claim existed have none and count as version 0.
+		if ($user !== null && (int) ($decoded['sv'] ?? 0) !== $user->sessionVersion) {
+			return null;
+		}
+
+		return $user;
+	}
+
+	/**
+	 * Only for accounts that already have a password; the new tokens keep the caller signed in while every other session ends.
+	 * @return array{accessToken: string, refreshToken: string, expiresIn: int}
+	 * @throws RateLimitExceeded
+	 */
+	public function changePassword(User $user, string $currentPassword, string $newPassword): array
+	{
+		// Shares the login backoff, so this cannot be used to guess the current password faster than signing in.
+		$this->rateLimiter->assertLoginAllowed($user->login);
+		if ($user->passwordHash === null || !$this->passwords->verify($currentPassword, $user->passwordHash)) {
+			$this->rateLimiter->recordLoginFailure($user->login);
+			throw new AuthException('Your current password is wrong.');
+		}
+		$this->rateLimiter->clearLoginFailures($user->login);
+
+		$user->passwordHash = $this->passwords->hash($newPassword);
+		$this->endAllSessions($user);
+
+		return $this->issueTokens($user);
+	}
+
+	public function endAllSessions(User $user): void
+	{
+		$user->sessionVersion++;
+		$this->userRepository->save($user);
+		$this->refreshTokenRepository->deleteAllForUser($user);
 	}
 
 	public function forgotPassword(string $email): void
@@ -196,6 +230,7 @@ class AuthService
 			'iat' => $now,
 			'exp' => $now + $this->accessTokenTtl,
 			'type' => 'access',
+			'sv' => $user->sessionVersion,
 		], $this->jwtSecret, 'HS256');
 
 		$value = Random::generate(64, '0-9a-zA-Z');

@@ -7,6 +7,7 @@ use greeny\SatisfactoryTools\Api\Model\Repositories\VersionRepository;
 use greeny\SatisfactoryTools\Api\Model\Services\PlanLinkService;
 use greeny\SatisfactoryTools\Api\Model\Services\ShareService;
 use Psr\Log\LoggerInterface;
+use Ramsey\Uuid\Uuid;
 use Throwable;
 
 /** Mirrors the frontend routes (sftools-frontend: src/app/RouteList.ts) - keep in sync. */
@@ -109,8 +110,28 @@ class MetaResolver
 			'auth' => $this->fixedPage(isset(self::FIXED_PAGES['auth/' . ($segments[1] ?? '')]) ? 'auth/' . $segments[1] : 'auth'),
 			default => in_array($segments[0], self::RESERVED_SEGMENTS, true)
 				? $this->fixedPage($segments[0])
-				: $this->versionPage($segments, is_string($query['codex'] ?? null) ? $query['codex'] : null),
+				: $this->slugCaseRedirect($segments, $queryPart)
+					?? $this->versionPage($segments, is_string($query['codex'] ?? null) ? $query['codex'] : null),
 		};
+	}
+
+	/**
+	 * "/LATEST-STABLE/planner" finds the version (the lookup ignores case) but is not its address: send it to the real one.
+	 *
+	 * @param string[] $segments
+	 */
+	private function slugCaseRedirect(array $segments, string $queryPart): ?PageMeta
+	{
+		if (Uuid::isValid($segments[0])) {
+			return null;
+		}
+		$version = $this->versionRepository->getBySlug($segments[0]);
+		if ($version === null || $version->slug === null || $version->slug === $segments[0] || strtolower($version->slug) !== strtolower($segments[0])) {
+			return null;
+		}
+		$path = '/' . implode('/', array_map('rawurlencode', [$version->slug, ...array_slice($segments, 1)]));
+
+		return PageMeta::redirect($queryPart === '' ? $path : $path . '?' . $queryPart);
 	}
 
 	private function home(): PageMeta
@@ -159,7 +180,7 @@ class MetaResolver
 
 		$page = $segments[1] ?? 'planner'; // the version root redirects to the planner
 		if ($page === 'codex') {
-			$codexPath = array_slice($segments, 2);
+			$codexPath = $this->codexClassPath($version, array_slice($segments, 2));
 
 			return $this->indexedVersionPage($version, $this->codex($version, $codexPath), ['codex', ...$codexPath]);
 		}
@@ -175,7 +196,7 @@ class MetaResolver
 			return isset($segments[3]) ? $this->share($segments[3])?->notIndexed() : null;
 		}
 		if ($codexQuery !== null && $codexQuery !== '') {
-			$codexPath = array_values(array_filter(explode('/', $codexQuery), static fn (string $segment): bool => $segment !== ''));
+			$codexPath = $this->codexClassPath($version, array_values(array_filter(explode('/', $codexQuery), static fn (string $segment): bool => $segment !== '')));
 
 			// The planner with a codex panel is the codex page again: it points to the standalone one.
 			return $this->indexedVersionPage($version, $this->codex($version, $codexPath), ['codex', ...$codexPath]);
@@ -212,7 +233,7 @@ class MetaResolver
 		}
 
 		return $meta->indexedAs(
-			CanonicalVersion::path($canonical, $segments),
+			CanonicalVersion::path($canonical, $this->codexPublicPath($canonical, $segments)),
 			[...$this->mainLinks(), ...$this->codexLinks($canonical, $segments), ...$this->mapLinks($canonical, $segments)],
 		);
 	}
@@ -259,6 +280,35 @@ class MetaResolver
 		}
 
 		return $links;
+	}
+
+	/**
+	 * A codex path with the entry's slug (or class name) turned into its class name; unknown entries stay as they are.
+	 * @param string[] $path below 'codex'
+	 * @return string[]
+	 */
+	private function codexClassPath(Version $version, array $path): array
+	{
+		if (count($path) !== 2) {
+			return $path;
+		}
+		$className = VersionMetaIndex::classNameOf($this->versionMetaIndex->forVersion($version), $path[0], $path[1]);
+
+		return [$path[0], $className ?? $path[1]];
+	}
+
+	/**
+	 * The readable address of a codex entry: the canonical link names it by slug.
+	 * @param string[] $segments the path below the version slug
+	 * @return string[]
+	 */
+	private function codexPublicPath(Version $version, array $segments): array
+	{
+		if (($segments[0] ?? null) !== 'codex' || count($segments) !== 3) {
+			return $segments;
+		}
+
+		return ['codex', $segments[1], VersionMetaIndex::segmentOf($this->versionMetaIndex->forVersion($version), $segments[1], $segments[2])];
 	}
 
 	/** @param string[] $segments */
@@ -316,11 +366,13 @@ class MetaResolver
 			return [new PageLink(CanonicalVersion::path($version, ['codex', $section]), self::CODEX_SECTIONS[$section][0])];
 		}
 
-		$entries = $this->versionMetaIndex->forVersion($version)[$section] ?? [];
+		$index = $this->versionMetaIndex->forVersion($version);
+		$entries = $index[$section] ?? [];
 		uasort($entries, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
 		$links = [];
 		foreach ($entries as $className => $entry) {
-			$links[] = new PageLink(CanonicalVersion::path($version, ['codex', $section, (string) $className]), $entry['name']);
+			$segment = VersionMetaIndex::segmentOf($index, $section, (string) $className);
+			$links[] = new PageLink(CanonicalVersion::path($version, ['codex', $section, $segment]), $entry['name']);
 		}
 
 		return $links;

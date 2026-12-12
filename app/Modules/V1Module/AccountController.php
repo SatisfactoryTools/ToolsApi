@@ -11,8 +11,13 @@ use greeny\SatisfactoryTools\Api\Model\Entities\User;
 use greeny\SatisfactoryTools\Api\Model\Repositories\OAuthIdentityRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\SupporterRepository;
 use greeny\SatisfactoryTools\Api\Model\Repositories\UserRepository;
+use greeny\SatisfactoryTools\Api\Model\Services\Account\AccountDeletionService;
+use greeny\SatisfactoryTools\Api\Model\Services\AuthException;
+use greeny\SatisfactoryTools\Api\Model\Services\AuthService;
+use greeny\SatisfactoryTools\Api\Model\Services\RateLimit\RateLimitExceeded;
 use greeny\SatisfactoryTools\Api\Model\Services\Supporters\SupporterService;
 use greeny\SatisfactoryTools\Api\Schema\Responses\Auth\ProfileResponse;
+use greeny\SatisfactoryTools\Api\Schema\Responses\Auth\TokenResponse;
 use Nette\Http\IResponse;
 
 // Outside /v1/auth on purpose, so the frontend's regular auth interceptor applies to it.
@@ -26,11 +31,16 @@ class AccountController extends BaseV1Controller
 
 	private const array SUPPORTER_FLAGS = ['listed', 'shareBadge', 'accent', 'nameHeart'];
 
+	// Same rule as registration.
+	private const int PASSWORD_MIN_LENGTH = 8;
+
 	public function __construct(
 		private readonly UserRepository $userRepository,
 		private readonly OAuthIdentityRepository $identityRepository,
 		private readonly SupporterRepository $supporterRepository,
 		private readonly SupporterService $supporterService,
+		private readonly AuthService $authService,
+		private readonly AccountDeletionService $accountDeletion,
 	)
 	{
 	}
@@ -132,6 +142,86 @@ class AccountController extends BaseV1Controller
 		$this->supporterRepository->save($supporter);
 
 		return $response->writeJsonBody($this->profile($user));
+	}
+
+	/** Accounts without a password (third-party sign-in only) cannot set one here: there is nothing to confirm it with. */
+	#[Path('/password')]
+	#[Method('POST')]
+	public function changePassword(ApiRequest $request, ApiResponse $response): ApiResponse
+	{
+		$user = $this->currentUser($request);
+		if ($user === null) {
+			return $this->unauthorized($response);
+		}
+
+		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'currentPassword', 'newPassword');
+		if ($invalid !== null) {
+			return $invalid;
+		}
+
+		if ($user->passwordHash === null) {
+			return $this->error($response, IResponse::S400_BadRequest, 'This account has no password.');
+		}
+
+		$newPassword = (string) ($body['newPassword'] ?? '');
+		if (strlen($newPassword) < self::PASSWORD_MIN_LENGTH) {
+			return $this->error($response, IResponse::S400_BadRequest, 'The new password needs at least ' . self::PASSWORD_MIN_LENGTH . ' characters.');
+		}
+
+		try {
+			$tokens = $this->authService->changePassword($user, (string) ($body['currentPassword'] ?? ''), $newPassword);
+		} catch (RateLimitExceeded $e) {
+			return $this->tooManyRequests($response, $e);
+		} catch (AuthException $e) {
+			return $this->error($response, IResponse::S403_Forbidden, $e->getMessage());
+		}
+
+		return $response->writeJsonBody(TokenResponse::fromTokens($tokens)->toArray());
+	}
+
+	/** Every device, this one included: refresh tokens are deleted and access tokens issued until now stop working. */
+	#[Path('/sign-out-everywhere')]
+	#[Method('POST')]
+	public function signOutEverywhere(ApiRequest $request, ApiResponse $response): ApiResponse
+	{
+		$user = $this->currentUser($request);
+		if ($user === null) {
+			return $this->unauthorized($response);
+		}
+
+		$this->authService->endAllSessions($user);
+
+		return $response->withStatus(IResponse::S204_NoContent);
+	}
+
+	/** The body repeats the login, so a stray or replayed request cannot delete an account. */
+	#[Path('/')]
+	#[Method('DELETE')]
+	public function delete(ApiRequest $request, ApiResponse $response): ApiResponse
+	{
+		$user = $this->currentUser($request);
+		if ($user === null) {
+			return $this->unauthorized($response);
+		}
+
+		$body = $this->parseBody($request);
+		$invalid = $this->nonScalarField($response, $body, 'login');
+		if ($invalid !== null) {
+			return $invalid;
+		}
+		if (trim((string) ($body['login'] ?? '')) !== $user->login) {
+			return $this->error($response, IResponse::S400_BadRequest, 'Type your username to confirm.');
+		}
+
+		$mods = $this->accountDeletion->blockingModCount($user);
+		if ($mods > 0) {
+			return $this->error($response, IResponse::S409_Conflict, 'Delete your mods first.', ['mods' => $mods]);
+		}
+
+		$this->accountDeletion->delete($user);
+
+		return $response->withStatus(IResponse::S204_NoContent);
 	}
 
 	/** @return array<string, mixed> */

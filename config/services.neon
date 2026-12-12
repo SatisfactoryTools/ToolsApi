@@ -64,6 +64,8 @@ services:
 
 	- greeny\SatisfactoryTools\Api\Model\Services\ShareService
 
+	- greeny\SatisfactoryTools\Api\Model\Services\Account\AccountDeletionService
+
 	- greeny\SatisfactoryTools\Api\Model\Services\LegacyShareFetcher(
 		sourceUrl: %legacyShareSourceUrl%,
 		missCacheDir: %tempDir%/cache/legacy-share-misses

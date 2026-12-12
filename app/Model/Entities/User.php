@@ -33,4 +33,8 @@ class User
 	#[ORM\Column]
 	public DateTimeImmutable $createdAt;
 
+	/** Carried in access tokens; raising it refuses every token issued before, so ending all sessions does not wait for them to expire. */
+	#[ORM\Column(options: ['default' => 0])]
+	public int $sessionVersion = 0;
+
 }

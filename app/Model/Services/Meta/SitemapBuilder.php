@@ -40,7 +40,7 @@ class SitemapBuilder
 		foreach (self::CODEX_SECTIONS as $section) {
 			$paths[] = CanonicalVersion::path($version, ['codex', $section]);
 			foreach (array_keys($index[$section] ?? []) as $className) {
-				$paths[] = CanonicalVersion::path($version, ['codex', $section, (string) $className]);
+				$paths[] = CanonicalVersion::path($version, ['codex', $section, VersionMetaIndex::segmentOf($index, $section, (string) $className)]);
 			}
 		}
 

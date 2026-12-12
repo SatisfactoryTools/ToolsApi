@@ -55,9 +55,10 @@ class LegacyUrlRedirect
 			return CanonicalVersion::path($version, ['codex']);
 		}
 		if ($entrySlug !== null) {
-			foreach ($this->versionMetaIndex->forVersion($version)[$section] ?? [] as $className => $entry) {
+			$index = $this->versionMetaIndex->forVersion($version);
+			foreach ($index[$section] ?? [] as $className => $entry) {
 				if (self::webalize($entry['name']) === $entrySlug) {
-					return CanonicalVersion::path($version, ['codex', $section, (string) $className]);
+					return CanonicalVersion::path($version, ['codex', $section, VersionMetaIndex::segmentOf($index, $section, (string) $className)]);
 				}
 			}
 		}

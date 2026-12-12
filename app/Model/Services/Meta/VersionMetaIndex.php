@@ -28,12 +28,15 @@ class VersionMetaIndex
 	 *     items: array<string, array{name: string, description: string, icon?: string}>,
 	 *     buildings: array<string, array{name: string, description: string, icon?: string}>,
 	 *     schematics: array<string, array{name: string, description: string, icon?: string}>,
-	 *     recipes: array<string, array{name: string, alternate: bool, summary: string, icon?: string}>
+	 *     recipes: array<string, array{name: string, alternate: bool, summary: string, icon?: string}>,
+	 *     slugs: array<string, array<string, string>>,
+	 *     segments: array<string, array<string, string>>
 	 * }|null
 	 */
 	public function forVersion(Version $version): ?array
 	{
-		$key = sha1($version->dataPath);
+		// Prefixed: indexes cached before slugs existed lack them.
+		$key = sha1('slugs:' . $version->dataPath);
 		$index = $this->cache->load($key);
 		if (is_array($index)) {
 			return $index;
@@ -67,12 +70,74 @@ class VersionMetaIndex
 		$items = $this->entities($data['items'] ?? []);
 		$buildings = $this->entities($data['buildings'] ?? []);
 
-		return [
+		$index = [
 			'items' => $items,
 			'buildings' => $buildings,
 			'schematics' => $this->entities($data['schematics'] ?? []),
 			'recipes' => $this->recipes($data['recipes'] ?? [], $items, $buildings),
 		];
+		$index['slugs'] = array_map(self::slugs(...), $index);
+		$index['segments'] = array_map(array_flip(...), $index['slugs']);
+
+		return $index;
+	}
+
+	/**
+	 * Readable codex addresses (`items/somersloop`). Mirrors the frontend's CodexSlugIndex: keep the rule in sync.
+	 * A slug two entries of a section share is used by neither: they keep their class names.
+	 * @param array<string, array{name: string}> $entries
+	 * @return array<string, string> slug => class name
+	 */
+	private static function slugs(array $entries): array
+	{
+		$owners = [];
+		foreach ($entries as $className => $entry) {
+			$slug = self::slugify($entry['name']);
+			if ($slug !== '') {
+				$owners[$slug][] = (string) $className;
+			}
+		}
+		$slugs = [];
+		foreach ($owners as $slug => $classNames) {
+			if (count($classNames) === 1) {
+				$slugs[(string) $slug] = $classNames[0];
+			}
+		}
+
+		return $slugs;
+	}
+
+	public static function slugify(string $name): string
+	{
+		return trim((string) preg_replace('~[^a-z0-9]+~', '-', strtolower($name)), '-');
+	}
+
+	/**
+	 * The class name an address segment (class name or slug) names in a section, or null.
+	 * @param array<string, mixed>|null $index
+	 */
+	public static function classNameOf(?array $index, string $section, string $segment): ?string
+	{
+		if ($index === null) {
+			return null;
+		}
+		if (isset($index[$section][$segment])) {
+			return $segment;
+		}
+		$className = $index['slugs'][$section][$segment] ?? null;
+
+		return is_string($className) ? $className : null;
+	}
+
+	/**
+	 * The address segment for an entry: its slug, or its class name when it has none.
+	 * @param array<string, mixed>|null $index
+	 */
+	public static function segmentOf(?array $index, string $section, string $className): string
+	{
+		$slug = $index['segments'][$section][$className] ?? null;
+
+		return is_string($slug) || is_int($slug) ? (string) $slug : $className;
 	}
 
 	/** @return array<string, array{name: string, description: string, icon?: string}> */

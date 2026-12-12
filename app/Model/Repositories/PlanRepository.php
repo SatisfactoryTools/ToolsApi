@@ -64,6 +64,17 @@ class PlanRepository extends BaseRepository
 		return $this->getRepository()->count(['user' => $user]);
 	}
 
+	/** Bulk DELETE, so the database's own cascades remove nested rows. */
+	public function deleteAllForUser(User $user): void
+	{
+		$this->entityManager->createQueryBuilder()
+			->delete(Plan::class, 'e')
+			->where('e.user = :user')
+			->setParameter('user', $user)
+			->getQuery()
+			->execute();
+	}
+
 	protected function getEntityClass(): string
 	{
 		return Plan::class;
