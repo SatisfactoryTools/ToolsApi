@@ -76,7 +76,7 @@ parameters:
 		maxBytes: 5242880           # 5 MB
 		overrides:
 			'POST /v1/help/editor/images': 8388608   # 4 MB screenshots arrive base64-encoded
-			'POST /v1/shares': 1048576               # 1 MB, a shared tree
+			'POST /v1/shares': 5242880               # 5 MB, a shared tree
 
 	jwt:
 		secret: %jwtSecret%

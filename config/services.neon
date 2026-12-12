@@ -227,6 +227,15 @@ services:
 			middleware:
 				priority: 20
 
+	gzipBodyMiddleware:
+		factory: greeny\SatisfactoryTools\Api\Utils\GzipBodyMiddleware(
+			maxBytes: %requestBody.maxBytes%,
+			overrides: %requestBody.overrides%
+		)
+		tags:
+			middleware:
+				priority: 11
+
 	bodySizeMiddleware:
 		factory: greeny\SatisfactoryTools\Api\Utils\BodySizeMiddleware(
 			maxBytes: %requestBody.maxBytes%,
