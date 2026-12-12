@@ -105,10 +105,12 @@ jobs:
                       --exclude='/.*' \
                       release/ "deploy-target:$DEPLOY_PATH/"
                     # www/data holds generated data, so it is synced without --delete - this only
-                    # refreshes the tracked .htaccess / .gitkeep files inside it.
-                    rsync -az release/www/data/ "deploy-target:$DEPLOY_PATH/www/data/"
+                    # refreshes the tracked .htaccess / .gitkeep files inside it. --no-perms/owner/group:
+                    # -a would otherwise copy the runner's 0755 onto the server's directories (data/world,
+                    # data/versions/custom, ...) and take away the group write PHP needs to generate files.
+                    rsync -az --no-perms --no-owner --no-group release/www/data/ "deploy-target:$DEPLOY_PATH/www/data/"
                     # Same for www/desktop: the frontend's CI uploads desktop releases there.
-                    rsync -az release/www/desktop/ "deploy-target:$DEPLOY_PATH/www/desktop/"
+                    rsync -az --no-perms --no-owner --no-group release/www/desktop/ "deploy-target:$DEPLOY_PATH/www/desktop/"
 
             -   name: Clear cache
                 run: ssh deploy-target "mkdir -p '$DEPLOY_PATH/log' '$DEPLOY_PATH/temp' && rm -rf '$DEPLOY_PATH/temp/cache'"
