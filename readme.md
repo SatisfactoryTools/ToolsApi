@@ -67,7 +67,8 @@ Set these repository **secrets**:
 and, optionally, these repository **variables**: `DEPLOY_PHP_BIN` (path to the PHP 8.5 CLI
 if it is not just `php`) and `DEPLOY_HEALTH_URL` (a public endpoint such as
 `https://api.example.com/v1/help`; when set, the deploy fails if it does not answer after
-the flag is lifted).
+the flag is lifted). The smoke check sends `Origin: https://www.satisfactorytools.com`, since
+the API refuses requests from other origins; set `DEPLOY_HEALTH_ORIGIN` to use a different one.
 
 The deploy user is expected to be the account the web server runs as, so it owns everything
 it writes; the server needs a PHP 8.5 CLI for the schema update. A deploy goes:
@@ -132,7 +133,8 @@ parameters:
   {"error": "This API serves only the official Satisfactory Tools app. Forks are welcome, but they need to run their own backend.", "code": 403, "reason": "officialAppOnly"}
   ```
 
-- no `Origin` (server-to-server, CLI, the desktop updater): allowed, rate limits apply as usual
+- no `Origin` (server-to-server, CLI, health checks): rejected the same way as any other origin
+  that is not on the list
 
 The desktop app's webview sends `tauri://localhost` (macOS, Linux) or `http://tauri.localhost`
 (Windows). Static files in `www/data/` and `www/desktop/` never reach PHP, so their `.htaccess`
